@@ -22,7 +22,9 @@ internal typealias MediaReader = (String,String,Long,(Call)->Unit) -> okhttp3.Re
 internal class Entry(val row:JSONObject) {
     val id=row.getString("id")
     val volume=row.getString("volume")
-    val mp4=row.getString("kind")=="mp4"
+    val kind=row.getString("kind")
+    val mp4=kind=="mp4"
+    val split=row.optLong("split")
     @Volatile var state=row.optString("state","paused")
     @Volatile var bytes=row.optLong("bytes")
     @Volatile var total=row.optLong("total")
@@ -40,18 +42,26 @@ internal class Entry(val row:JSONObject) {
         val data=JSONObject().put("id",id).put("volume",volume).put("state",if(missing)"missing" else state)
             .put("bytes",bytes).put("total",total).put("stamp",row.optLong("stamp"))
         if(!persist&&!missing&&state=="running"&&restarted)data.put("restarted",true)
-        if(!persist&&!mp4&&state!="done"){
+        if(!persist&&kind=="hls"&&state!="done"){
             // Only complete segments are durable. Show incoming bytes without checkpointing them.
             data.put("total",0).put("completedSegments",sizes.length()).put("totalSegments",times.length())
             if(!missing&&state=="running")data.put("bytes",bytes+partial)
         }
         if(!missing)error?.let{data.put("error",it)}
-        if(persist) data.put("kind",if(mp4)"mp4" else "hls").put("file",file).put("sizes",sizes)
+        if(persist) data.put("kind",kind).put("split",split).put("file",file).put("sizes",sizes)
             .put("times",times).put("etag",row.optString("etag")).put("rendition",row.optString("rendition"))
         return data
     }
 }
-internal data class LocalVideo(val uri:Uri,val hls:Boolean)
+internal data class LocalVideo(val uri:Uri,val hls:Boolean,val audio:Uri?=null,val split:Long=0,val total:Long=0){
+    companion object {
+        fun online(media:JSONObject):LocalVideo{
+            val kind=media.getString("kind")
+            return LocalVideo(Uri.parse(media.getString("url")),kind=="hls",
+                if(kind=="dash")Uri.parse(media.getString("audioUrl")) else null)
+        }
+    }
+}
 internal object Transfers {
     private val entries=linkedMapOf<String,Entry>()
     private val queue=linkedMapOf<String,JSONObject>()
@@ -101,11 +111,15 @@ internal object Transfers {
             if(j.state=="queued")return
             if(j.state=="done" && disk?.existing(j.file)?.length()==j.bytes)return
         }
-        val item=j?:Entry(JSONObject().put("id",id).put("volume",volume).put("kind",media.getString("kind"))
+        val kind=media.getString("kind")
+        val split=if(kind=="dash")media.getJSONObject("dash").getJSONObject("video").getLong("bytes") else 0L
+        val compatible=j!=null&&j.kind==kind&&(kind!="dash"||j.split==split&&j.total==media.optLong("size"))
+        val item=if(compatible)j!! else Entry(JSONObject().put("id",id).put("volume",volume).put("kind",kind)
+            .put("split",split).put("file",j?.takeIf{it.state!="done"}?.file.orEmpty())
             .put("stamp",System.currentTimeMillis()).put("total",media.optLong("size")))
         if(item.state=="done"){item.file="";item.bytes=0;while(item.sizes.length()>0)item.sizes.remove(0)}
         item.stopping=false
-        item.restarted=false
+        item.restarted=!compatible&&j!=null&&j.bytes>0L
         item.error=null
         item.state="queued"
         entries[id]=item;queue[id]=media
@@ -149,6 +163,10 @@ internal object Transfers {
     }
     internal fun playbackSource(j:Entry,doc:DocumentFile):LocalVideo {
         if(j.mp4)return LocalVideo(doc.uri,false)
+        if(j.kind=="dash"){
+            requireUser(j.split>0&&j.split<j.bytes&&j.total==j.bytes,"离线音视频索引不完整")
+            return LocalVideo(doc.uri,false,doc.uri,j.split,j.bytes)
+        }
         val segments=List(j.sizes.length()){j.sizes.getLong(it)}
         requireUser(segments.isNotEmpty() && segments.sum()==j.bytes && segments.size==j.times.length(),"离线分段索引不完整")
         val maxSec=ceil(segments.indices.maxOf{j.times.getDouble(it)}).toInt()
@@ -192,7 +210,7 @@ internal object Transfers {
             requireUser(current?.key==j.volume,"请插回原 U 盘")
             synchronized(this){
                 j.check()
-                j.file=disk.ready(file,j.mp4)
+                j.file=disk.ready(file,j.mp4,j.kind=="dash")
                 j.state="done"
                 save()
             }
@@ -206,15 +224,30 @@ internal object Transfers {
         return true
     }
     internal fun copy(j:Entry,m:JSONObject,dir:Destination,doc:DocumentFile,report:(Long,Long)->Unit,read:MediaReader){
-        if(j.mp4)mp4(j,m,dir,doc,report,read) else segments(j,m,dir,doc,report,read)
+        when(j.kind){
+            "dash"->{
+                val split=j.split
+                requireUser(split>0L&&split<j.total&&j.total==m.getLong("size"),"音视频索引无效")
+                if(doc.length()<minOf(split,j.bytes))j.bytes=0L
+                if(j.bytes<split){
+                    mp4(j,m,dir,doc,report,read,0L,split)
+                    synchronized(this){j.row.remove("etag");save()}
+                }
+                j.check()
+                mp4(j,m,dir,doc,report,read,split,j.total-split)
+            }
+            "mp4"->mp4(j,m,dir,doc,report,read)
+            else->segments(j,m,dir,doc,report,read)
+        }
     }
-    private fun mp4(j:Entry,m:JSONObject,dir:Destination,doc:DocumentFile,report:(Long,Long)->Unit,read:MediaReader){
-        val url=m.getString("url")
+    private fun mp4(j:Entry,m:JSONObject,dir:Destination,doc:DocumentFile,report:(Long,Long)->Unit,
+                    read:MediaReader,base:Long=0L,expected:Long=m.optLong("size")){
+        val url=m.getString(if(base>0)"audioUrl" else "url")
         val site=m.getString("site")
         val etag=j.row.optString("etag")
-        val expected=m.optLong("size")
-        var offset=if(etag.isNotEmpty() && j.bytes>0 && (expected==0L || expected==j.total))doc.length() else 0L
-        if(offset>=j.total)offset=0
+        val full=m.optLong("size")
+        var offset=if(etag.isNotEmpty() && j.bytes>base && (full==0L || full==j.total))maxOf(0L,doc.length()-base) else 0L
+        if(offset>=if(expected>0)expected else j.total)offset=0
         fun start(at:Long)=read(url,site,at){ j.call=it; j.check() }
         var res=start(offset)
         fun tag()=res.header("ETag")?:res.header("Last-Modified").orEmpty()
@@ -226,29 +259,31 @@ internal object Transfers {
             val size=body.contentLength()
             val total=size+offset
             requireUser(size>0 && total>offset && (expected<=0||total==expected) &&
-                (offset==0L||j.total==total),"无法确认视频长度")
+                (offset==0L||j.total==if(full>0)full else total),"无法确认视频长度")
             // A response may cover only the first slice even when its body length is correct.
             if(it.code==206||it.header("Content-Range")!=null){
                 val range="bytes "+offset+"-"+(total-1)+"/"+total
                 requireUser(it.header("Content-Range").equals(range,ignoreCase=true),"视频只返回了部分内容")
             }
-            if(j.bytes>0L&&offset==0L)j.restarted=true
-            j.bytes=offset;j.total=total
+            if(j.bytes>base&&offset==0L)j.restarted=true
+            j.bytes=base+offset;j.total=if(full>0)full else total
             requireUser(dir.free<0||dir.free>=size,"存储空间不足")
             synchronized(this){j.row.put("etag",tag());save()}
             val source=body.source()
             if(offset==0L)requireUser(source.request(12)&&source.buffer.clone().readByteString(8).utf8().endsWith("ftyp"),"未获得有效的 MP4 视频")
-            dir.writeTo(doc,offset).use{out->
+            dir.writeTo(doc,j.bytes).use{out->
                 val buffer=ByteArray(128*1024)
-                var checkpoint=offset
+                var checkpoint=j.bytes
                 while(true){
                     j.check()
                     val n=source.read(buffer)
                     if(n<0)break
+                    requireUser(j.bytes+n<=base+total,"视频长度异常")
                     out.write(buffer,0,n);j.bytes+=n
                     if(j.bytes-checkpoint>2*1024*1024){checkpoint=j.bytes;save()}
                     report(j.bytes,j.total)
                 }
+                requireUser(j.bytes==base+total,"视频文件不完整")
                 out.fd.sync()
             }
         }

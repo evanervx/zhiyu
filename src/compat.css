@@ -1,0 +1,51 @@
+/* Leave a useful message when the system WebView cannot start the bundle.
+   Mounting the app removes this placeholder. */
+.boot-help{visibility:hidden;color:var(--muted);margin-top:1em;animation:show-help .1s 15s forwards}
+@keyframes show-help{to{visibility:visible}}
+/* Keep the same controls on devices with an older system WebView. */
+@supports not (width:clamp(1px,2vw,3px)){
+  :root{font:16px/1.5 "Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",sans-serif;--radius:13px;--hero:440px;--nav:76px}
+  html[data-device=mobile]{font-size:16px}
+  .series button span{max-width:42vw}
+  .portal-bar{padding:.65rem 1rem}
+  .manager{width:90%}
+  .dialog{width:88vw;max-width:29rem}
+  .dialog.channel-edit{width:94vw;max-width:38rem;max-height:91vh}
+  .video-details{width:92vw;max-width:32rem}
+  @media(max-width:1000px){
+    html[data-device=mobile]{font-size:15px}
+  }
+  @media(max-width:700px){
+    :root:not([data-device=tv]){--hero:410px}
+    :root:not([data-device=tv]) .hero-body h1{font-size:2.15rem}
+    :root:not([data-device=tv]) .hero-body h1.long{font-size:1.8rem}
+  }
+}
+@supports not selector(button:focus-visible){
+  .keyboard button:focus,.keyboard input:focus,html[data-device=tv] button:focus{outline:3px solid white;outline-offset:3px}
+}
+.no-flex-gap .action svg,.no-flex-gap .link svg:first-child,.no-flex-gap .brand img,.no-flex-gap .stamp svg,.no-flex-gap .kicker i{margin-right:.43em}
+.no-flex-gap .byline .avatar,.no-flex-gap .channel-preview .thumb,.no-flex-gap .edit-origin .thumb,
+.no-flex-gap .site-mark,.no-flex-gap .disk>svg,.no-flex-gap .input>svg{margin-right:.68rem}
+.no-flex-gap .hero-actions>*+*,.no-flex-gap .toolbar button+button,.no-flex-gap .pager button+button,
+.no-flex-gap .chips button+button,.no-flex-gap .transfer span+span,.no-flex-gap .now span,.no-flex-gap .catalogue-meta span+span{margin-left:.64em}
+.no-flex-gap .metadata i{margin:0 .68em}
+.no-flex-gap .toolbar.minor button+button{margin-left:.9rem}
+.no-flex-gap .catalogue-meta button>svg{margin-left:.32em}
+.no-flex-gap .steps i+i{margin-left:.34rem}
+.no-flex-gap .portal-buttons button+button,.no-flex-gap .site-actions button+button,.no-flex-gap .ep-tools,.no-flex-gap .download-row>.round{margin-left:.37rem}
+.no-flex-gap .setting>div+div,.no-flex-gap .setting>div+button{margin-top:.45rem}
+.no-flex-gap .series-row .round{margin-left:.72rem}
+.no-flex-gap .page-turn .chips{margin:0 .35rem}
+.no-flex-gap .series-row.expanded .chips button{margin:0 .6rem .6rem 0}
+.no-flex-gap .bottom-turn small{margin:0 1rem}
+.no-flex-gap .portal-buttons,.no-flex-gap .site-actions{padding-left:.35rem}
+.no-flex-gap .portal-buttons button+button{margin-left:.22rem}
+.no-flex-gap[data-device=tv] .nav button+button{margin-left:2.7vw}
+@media(max-width:700px){
+  .no-flex-gap .hero-actions>*+*{margin-left:.45rem}
+  .no-flex-gap .navicon{margin-bottom:.24rem}
+  .no-flex-gap .portal-buttons{padding:0;margin-top:.38rem}
+  .no-flex-gap .toolbar button+button{margin-left:.28rem}
+  .no-flex-gap .site-actions{padding-left:0}
+}

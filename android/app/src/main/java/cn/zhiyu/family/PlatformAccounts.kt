@@ -53,7 +53,7 @@ internal object PlatformAccounts {
             }
         }.getOrDefault("unknown")
     }
-    private val metadata=Regex("""https://api\.bilibili\.com/x/(?:web-interface/view\?bvid=BV[A-Za-z0-9]{10}|player/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:80|64|16)&fnval=1&platform=html5)""")
+    private val metadata=Regex("""https://api\.bilibili\.com/x/(?:web-interface/view\?bvid=BV[A-Za-z0-9]{10}|player/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:(?:80|64|16)&fnval=1&platform=html5|80&fnval=16&platform=pc))""")
     fun accountText(manager:CookieManager,url:String):String{
         requireUser(metadata.matches(url),"不支持此账号请求")
         requireUser(hasSession(manager,"bili"),"登录已失效，请重新登录")

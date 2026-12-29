@@ -10,7 +10,7 @@ export function platformOf(s:Selection):AccountSite|undefined{
 }
 export function platformTarget(p:Pick<PlatformRequest,'site'|'video'|'page'>){
   const site=accountSite(p?.site)
-  if(p.video===undefined)return site==='bili'?'https://passport.bilibili.com/login':'https://www.douyin.com/user/self'
+  if(p.video===undefined)return site==='bili'?'https://passport.bilibili.com/login':'https://www.douyin.com/'
   if(typeof p.video==='string'){
     if(site==='douyin'&&/^\d{16,22}$/.test(p.video))return 'https://www.douyin.com/video/'+p.video
     if(site==='bili'&&/^BV[\da-zA-Z]{10}$/.test(p.video)){
@@ -35,5 +35,5 @@ export function allowPlatform(p:Pick<PlatformRequest,'site'|'video'|'page'>,raw:
 // Account traffic has a smaller allowlist than guest metadata. No user-defined
 // destinations, headers, query options, redirect targets or cookie IPC.
 export function biliAccountRequest(url:string){
-  return typeof url==='string'&&/^https:\/\/api\.bilibili\.com\/x\/(?:web-interface\/view\?bvid=BV[A-Za-z0-9]{10}|player\/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:80|64|16)&fnval=1&platform=html5)$/.test(url)
+  return typeof url==='string'&&/^https:\/\/api\.bilibili\.com\/x\/(?:web-interface\/view\?bvid=BV[A-Za-z0-9]{10}|player\/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:(?:80|64|16)&fnval=1&platform=html5|80&fnval=16&platform=pc))$/.test(url)
 }

@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Job, Media, StoreInfo } from '../src/types.ts'
+import {cleanIndex,validIndex} from '../src/dash.ts'
+import type { Job, Media, StoreInfo, DashIndex, Kind } from '../src/types.ts'
 import { guardMedia,remote } from './http.ts'
 
-export type RecordInfo=Job & {kind:'mp4'|'hls'; sizes:number[]; times:number[]; etag?:string; rendition?:string}
+export type RecordInfo=Job & {kind:Kind; dash?:DashIndex; sizes:number[]; times:number[]; etag?:string; rendition?:string}
 const safeId=(v:string)=>/^(BV[A-Za-z0-9]{10}(?:_p\d{1,18})?|\d{16,22}|VIDE\w{10,60})$/.test(v)
 export function rangeOf(input:string|null, length:number) {
   if(!input)return {start:0,end:length-1}
@@ -49,7 +50,8 @@ export class Library {
   }
   private valid(j:RecordInfo) {
     const f=this.file(j.id)
-    return fs.existsSync(f)&&fs.statSync(f).size===j.bytes && j.bytes>0
+    return fs.existsSync(f)&&fs.statSync(f).size===j.bytes && j.bytes>0&&
+      (j.kind!=='dash'?!j.dash:validIndex(j.dash,j.bytes))
   }
   private snapshot(j:RecordInfo):Job {
     const state=j.state==='done'&&!this.valid(j)?'missing':j.state
@@ -76,9 +78,10 @@ export class Library {
     if(old && (old.state==='running'||old.state==='queued'||old.state==='done'&&this.valid(old)))return
     if(this.current?.id===id)throw Error('正在暂停，请稍后重试')
     const times=media.segments?.map(x=>x.time)||[]
-    const compatible=old && old.kind===media.kind && old.rendition===media.rendition && JSON.stringify(old.times)===JSON.stringify(times) && (!media.size||old.total===media.size)
+    const dash=media.dash&&cleanIndex(media.dash)
+    const compatible=old && old.kind===media.kind && JSON.stringify(old.dash)===JSON.stringify(dash) && old.rendition===media.rendition && JSON.stringify(old.times)===JSON.stringify(times) && (!media.size||old.total===media.size)
     this.jobs.set(id,{id,volume:'windows',bytes:compatible?old.bytes:0,total:media.size||(compatible&&old.kind==='mp4'?old.total:0),kind:media.kind,state:'queued',stamp:Date.now(),
-      sizes:compatible?old.sizes:[],times,rendition:media.rendition,etag:compatible?old.etag:undefined,restarted:old&&old.bytes>0&&!compatible||undefined})
+      dash,sizes:compatible?old.sizes:[],times,rendition:media.rendition,etag:compatible?old.etag:undefined,restarted:old&&old.bytes>0&&!compatible||undefined})
     this.queue.set(id,media)
     this.write()
     void this.next()
@@ -122,7 +125,18 @@ export class Library {
       this.write()
       if(this.info().free!<Math.max(8*1024*1024,j.total-j.bytes))throw Error('本机可用空间不足')
       if(m.kind==='hls')await this.vod(j,m,controller.signal)
-      else await this.mp4(j,m,controller.signal)
+      else if(m.kind==='dash'){
+        const split=j.dash!.video.bytes
+        const file=this.file(id,true)
+        if(!fs.existsSync(file)||fs.statSync(file).size<Math.min(split,j.bytes))j.bytes=0
+        if(j.bytes<split){
+          await this.mp4(j,m,controller.signal,0,split)
+          j.etag=undefined
+          this.write()
+        }
+        controller.signal.throwIfAborted()
+        await this.mp4(j,m,controller.signal,split,j.dash!.audio.bytes)
+      }else await this.mp4(j,m,controller.signal)
       controller.signal.throwIfAborted()
       if(!j.bytes||fs.statSync(this.file(id,true)).size!==j.bytes||j.total!==j.bytes)throw Error('文件未完整保存')
       fs.renameSync(this.file(id,true),this.file(id))
@@ -136,33 +150,35 @@ export class Library {
       void this.next()
     }
   }
-  private async mp4(j:RecordInfo,m:Media,signal:AbortSignal) {
+  private async mp4(j:RecordInfo,m:Media,signal:AbortSignal,base=0,expected=m.size) {
     const file=this.file(j.id,true)
-    let offset=j.bytes && fs.existsSync(file)?fs.statSync(file).size:0
-    if(!j.etag || j.total && offset>=j.total)offset=0
-    let {res}=await remote(m.url,m.site,offset?'bytes='+offset+'-':undefined,signal)
+    const url=base?m.audioUrl!:m.url
+    let offset=j.bytes>base&&fs.existsSync(file)?Math.max(0,fs.statSync(file).size-base):0
+    if(!j.etag || (expected||j.total)&&offset>=(expected||j.total))offset=0
+    let {res}=await remote(url,m.site,offset?'bytes='+offset+'-':undefined,signal)
     const stamp=(resp:typeof res)=>resp.headers.etag || resp.headers['last-modified']
     if(offset && (res.statusCode!==206||!res.headers['content-range']?.startsWith('bytes '+offset+'-')||stamp(res)!==j.etag)){
       res.destroy(); offset=0
-      res=(await remote(m.url,m.site,undefined,signal)).res
+      res=(await remote(url,m.site,undefined,signal)).res
     }
     // Content-Length on a 206 describes the slice, not necessarily the rest of the file.
     const size=Number(res.headers['content-length'])||0
     const range=/^bytes (\d+)-(\d+)\/(\d+)$/i.exec(res.headers['content-range']||'')
-    const total=m.size || Number(range?.[3]) || (size?offset+size:0)
+    const total=expected || Number(range?.[3]) || (size?offset+size:0)
     const partial=res.statusCode===206||!!res.headers['content-range']
     if(!Number.isSafeInteger(total)||total<=offset||size&&size+offset!==total||
-      offset&&j.total&&j.total!==total||
+      offset&&j.total&&j.total!==(m.size||total)||
       partial&&(!range||Number(range[1])!==offset||Number(range[2])!==total-1||Number(range[3])!==total)){
       res.destroy()
       throw Error('片源大小异常')
     }
-    if(j.bytes>0&&!offset)j.restarted=true
+    if(j.bytes>base&&!offset)j.restarted=true
     j.etag=stamp(res)
-    j.bytes=offset
-    j.total=total
+    j.bytes=base+offset
+    j.total=m.size||total
     this.write()
-    const f=await fs.promises.open(file,offset?'a':'w')
+    if(base&&!offset)await fs.promises.truncate(file,base)
+    const f=await fs.promises.open(file,j.bytes?'a':'w')
     let lead=Buffer.alloc(0)
     try {
       for await (const part of res){
@@ -173,9 +189,9 @@ export class Library {
           if(lead.toString('ascii',4,8)!=='ftyp')throw Error('无效的 MP4')
           await f.writeFile(lead);j.bytes+=lead.length
         } else {await f.writeFile(part); j.bytes+=part.length}
-        if(j.bytes>j.total)throw Error('片源长度不一致')
+        if(j.bytes>base+total)throw Error('片源长度不一致')
       }
-      if(!res.complete||j.bytes!==j.total)throw Error('文件未完整保存')
+      if(!res.complete||j.bytes!==base+total)throw Error('文件未完整保存')
       await f.sync()
     } finally {await f.close()}
   }

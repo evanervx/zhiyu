@@ -55,12 +55,16 @@ export type Quality = 'high' | 'medium' | 'low'
 export interface Variant {key:Quality; height?:number; bandwidth?:number; probe?:string; cid?:string; duration?:number}
 export interface Choice {key:Quality; height:number; label:string; detail:string; current:boolean}
 export type PlayMode = 'online' | 'offline'
-export type Kind = 'hls' | 'mp4'
+export type Kind = 'hls' | 'mp4' | 'dash'
+export interface DashTrack {init:number; first:number; bytes:number; codec:string; sizes:number[]; times:number[]}
+export interface DashIndex {video:DashTrack; audio:DashTrack}
 export interface Media {
   kind: Kind
   site: Site
   url: string
   size?: number
+  audioUrl?: string
+  dash?: DashIndex
   portrait?: boolean
   fixedQuality?: boolean
   variants?: Variant[]
@@ -90,7 +94,7 @@ export type AccountSite='bili'|'douyin'
 export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
 export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
 export type SiteAction='inspect'|'login'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
-export type PlatformFrame={state:'loading'|'login'|'scan'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
+export type PlatformFrame={state:'loading'|'login'|'scan'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';alternatives?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
 export interface Calls {
   openPlatform: [PlatformRequest,void]
   platformAction: [{site:AccountSite;action:SiteAction;position?:number},PlatformFrame]
@@ -108,6 +112,7 @@ export interface Calls {
   expand: [{url: string}, string]
   prepare: [{id:string;media:Media}, string]
   sample: [{id:string;url:string},string]
+  biliHeader: [{id:string;url:string;end:number},{header:string;total:number}]
   switchSource: [{request:number; id:string; media?:Media; choices?:Choice[]; queued?:boolean; error?:string},void]
   play: [PlayerRequest, {src?: string; kind?: Kind}]
   download: [{id:string; media: Media; volume: string; request?:number}, void]

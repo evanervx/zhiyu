@@ -1,10 +1,10 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Bookmark, Check, ChevronRight, CircleAlert, Download, Link2, ListFilter, Play, Search, Star, Trash2, Usb, X, WifiOff} from 'lucide-react'
+import {Bookmark, Check, ChevronRight, CircleAlert, Download, Link2, ListFilter, Play, Search, Star, Trash2, Usb, X} from 'lucide-react'
 import {channels as builtIn, programs, match, preferences, topicKeys, topics, topicArt, art, thumb, editorial, featured, profileCount, artwork, fromShare, labels} from './catalog'
 import type { Prefs } from './catalog'
-import {call, errorMessage,getChoices,read,target} from './bridge'
-import { Header, Card, Hero, Shelf, Empty, Info, Downloads, tv, destination, EpisodePic } from './views'
+import {call, errorMessage,getChoices,highSource,read,target} from './bridge'
+import { Header, Card, Hero, Shelf, Empty, Info, Downloads, tv, destination, EpisodePic, partLabel } from './views'
 import type { Page,MainProps } from './views'
 import {Player} from './player'
 import type {Session} from './player'
@@ -27,6 +27,7 @@ import {SitePanel} from './portal'
 import type {Portal} from './portal'
 import './account.css'
 import './video-details.css'
+import './compat.css'
 import {Manager,ChannelEditor} from './manager'
 import type {Editing} from './manager'
 import type {ChannelFields} from './directory'
@@ -41,6 +42,16 @@ const initial=preferences()
 const prepare=(id:string,media:Media)=>call('prepare',{id,media})
 const isSearch=(x:Element|null)=>x?.matches('input,textarea')
 document.documentElement.dataset.device=target
+// CSS.supports('gap', ...) can return true for grid-only implementations.
+function checkFlexSpacing(){
+  const probe=document.createElement('div')
+  probe.style.cssText='position:absolute;visibility:hidden;display:flex;flex-direction:column;row-gap:1px'
+  probe.append(document.createElement('div'),document.createElement('div'))
+  document.body.appendChild(probe)
+  document.documentElement.classList.toggle('no-flex-gap',probe.scrollHeight!==1)
+  probe.remove()
+}
+checkFlexSpacing()
 
 function App(){
   const [prefs,setPrefs]=useState<Prefs>(initial)
@@ -291,7 +302,7 @@ function App(){
     if(offline&&!local)throw Error(tv?'请插回保存本集的 U 盘':'本集尚未下载完成')
     if(!offline&&!canOnline)throw Error('当前没有可用在线片源')
     if(!offline&&!navigator.onLine)throw Error('当前未联网，请先连接网络')
-    const media=offline?undefined:await resolveMedia(s,false,trackVideo(s,read),quality,prepare)
+    const media=offline?undefined:await resolveMedia(s,false,trackVideo(s,read),quality,prepare,highSource())
     return {id:e.id,title:c.name+' · '+e.title,position,media,quality,canOnline,canOffline:local,site:c.source||c.site,
       poster:e.image?.startsWith('covers/')?e.image:art(c.id)}
   }
@@ -353,7 +364,7 @@ function App(){
     const store=await call('storage')
     if(!store.writable||job&&tv&&store.volume!==job.volume)throw Error(tv?'请插回原 U 盘并选择保存目录':'当前存储不可写')
     if(!valid())return
-    const media=await resolveMedia(s,true,trackVideo(s,read),undefined,prepare)
+    const media=await resolveMedia(s,true,trackVideo(s,read),undefined,prepare,highSource())
     if(!valid())return
     if(media.size&&store.free!==undefined&&store.free>=0&&media.size>store.free+(job?.bytes||0))throw Error('空间不足，请清理后再试')
     await call('download',{id:e.id,media,volume:store.volume,request})
@@ -551,8 +562,7 @@ function App(){
   const tabs=(values:number[],current:number,click:(n:number)=>void)=> <div className="chips ages">{values.map(n=><button key={n} data-key={'age-'+n} className={current===n?'active':''} onClick={()=>click(n)}>{n?n+'+':'不限年龄'}</button>)}</div>
   return <>
     <main aria-hidden={!!modal||!!session||!!official||!!editing||!!videoInfo||!!portal} inert={portal||official||editing||modal||session||videoInfo?true:undefined}>
-      <Header page={page} go={go} back={back} pending={pending}/>
-      {offline&&page!=='downloads'&&page!=='manage'&&page!=='settings'&&<button className="offline" onClick={()=>go('downloads')}><WifiOff/> 已离线，查看下载 <ChevronRight/></button>}
+      <Header page={page} go={go} back={back} pending={pending} offline={offline}/>
       {page==='home'&&<div className="home">
         {displayed?<Hero {...hero(displayed)} open={()=>detail(displayed)} slide={d=>{showPreview('');setSlide((Math.max(0,slides.indexOf(displayed))+d+slides.length)%slides.length)}} index={Math.max(0,slides.indexOf(displayed))} count={slides.length}/>:<section className="page"><Empty icon="film" text="当前没有可播放的频道"><button className="action primary" onClick={()=>go('manage')}>管理频道</button></Empty></section>}
         {latest.length>0&&<Shelf name="继续观看" first>{latest.slice(0,18).map(s=><Card place="resume" key={s.episode.id} c={s.channel} n={0} progress={prefs.history[s.episode.id]} episode={s.episode} open={()=>play(s)} focus={c=>showPreview(c.id)} offline={jobs[s.episode.id]?.state==='done'}/>)}</Shelf>}
@@ -580,7 +590,7 @@ function App(){
         </>}
         {!!group.length&&<div className="grid">{group.map(c=>card(c,'grid'))}</div>}
         {!group.length&&!searchTitles.length&&<Empty icon="search" text="没有找到相符的节目"><button className="link" onClick={()=>{setQuery('');setAge(0);setTopic('all')}}>重置筛选</button></Empty>}
-        {page==='search'&&!!searchTitles.length&&<><h2 className="search-title">节目 · {searchTitles.length}</h2><div className="episodes">{searchTitles.slice(0,pageSize).map(s=><button className="ep-main" key={s.episode.id} data-key={'search-'+s.episode.id} onClick={()=>detail(s.channel,s.episode)}><EpisodePic c={s.channel} ep={s.episode}/><div><small>{s.channel.name}</small><b>{s.episode.title}</b><VideoLine ep={s.episode}/></div></button>)}</div>{searchTitles.length>pageSize&&<button className="link" onClick={()=>setPageSize(pageSize+18)}>加载更多</button>}</>}
+        {page==='search'&&!!searchTitles.length&&<><h2 className="search-title">节目 · {searchTitles.length}</h2><div className="episodes">{searchTitles.slice(0,pageSize).map(s=><button className="ep-main" key={s.episode.id} data-key={'search-'+s.episode.id} onClick={()=>detail(s.channel,s.episode)}><EpisodePic c={s.channel} ep={s.episode}/><div><small>{s.channel.name}{partLabel(s.channel,s.episode)}</small><b>{s.episode.title}</b><VideoLine ep={s.episode}/></div></button>)}</div>{searchTitles.length>pageSize&&<button className="link" onClick={()=>setPageSize(pageSize+18)}>加载更多</button>}</>}
       </section>}
       {page==='saved'&&<section className="page"><div className="line"><h1>我的收藏 <small>{saved.length} 个栏目</small></h1></div>{saved.length?<div className="grid">{saved.map(c=>card(c,'saved'))}</div>:<Empty text="把喜欢的栏目收在这里"><button className="action primary" onClick={()=>go('explore')}>去找片 <ChevronRight/></button></Empty>}</section>}
       {page==='downloads'&&<Downloads list={list} items={fileItems} disk={disk} choose={choose} activate={j=>selections[j.id]?download(selections[j.id]):['running','queued'].includes(j.state)?call('pause',{id:j.id}).then(()=>inspect()).catch(err=>note(errorMessage(err))):note('此文件已移出节目单，可移除离线记录')} remove={remove} play={play} go={()=>go('explore')}/>}
@@ -591,7 +601,7 @@ function App(){
         <div className="setting"><div><strong>频道管理</strong><small>{channels.length-removed.size} 个频道 · 添加频道和节目，修改资料，删除或恢复频道。</small></div>
           <button className="action glass compact" data-key="manage-channels" onClick={()=>go('manage')}>管理频道<ChevronRight/></button></div>
         <AccountSettings accounts={accounts} open={site=>{
-          if(!navigator.onLine)return note('请先联网再扫码登录')
+          if(!navigator.onLine)return note('请先联网再登录')
           if(accounts.linked[site]&&accounts.states[site]==='expired'){
             showModal({title:'重新登录'+labels[site]+'？',body:'先清除本机已失效的登录状态，再打开官方登录页。下载和观看进度会保留。',confirm:'重新登录',
               act:()=>{void accounts.logout(site).then(done=>{if(done)setPortal({site})})}})
@@ -605,7 +615,7 @@ function App(){
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.3.4</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · 0.3.5</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>
@@ -617,7 +627,7 @@ function App(){
     {videoInfo&&<VideoDetails item={videoInfo} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
     {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
       job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
-      rateLimited={()=>{accounts.limitDouyin();setPortal(undefined)}}
+      rateLimited={keepOpen=>{accounts.limitDouyin();if(!keepOpen)setPortal(undefined)}}
       connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
       regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}

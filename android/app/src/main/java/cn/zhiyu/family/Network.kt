@@ -41,20 +41,46 @@ internal object Network {
         basic(u)
         if(allow[site]?.any{u.host==it||u.host.endsWith("."+it)}!=true)throw UnsupportedSource()
     }
-    // Only allow these nodes after an official Bilibili redirect for the same MP4.
+    // Only allow these nodes after an official Bilibili redirect for the same MP4 or M4S track.
     private val deliveryHosts=setOf("sd15.huatongcloud.com","txl3.nexitech.cn")
     private val uploadHost=Regex("upos-[a-z0-9-]+\\.bilivideo\\.com")
-    private val uploadPath=Regex("/upgcxcode/\\d{2}/\\d{2}/\\d+/[\\w-]+\\.mp4")
+    private val uploadPath=Regex("/upgcxcode/\\d{2}/\\d{2}/\\d+/[\\w-]+\\.(?:mp4|m4s)")
     internal fun deliveryRedirect(previous:HttpUrl?,next:HttpUrl,site:String):Boolean{
         return site=="bili"&&previous!=null&&previous.host.matches(uploadHost)&&previous.encodedPath.matches(uploadPath)&&
             previous.isHttps&&previous.port==443&&previous.username.isEmpty()&&previous.password.isEmpty()&&
             next.host in deliveryHosts&&next.isHttps&&next.port==443&&next.username.isEmpty()&&next.password.isEmpty()&&
             previous.encodedPath==next.encodedPath
     }
+    private fun trackUrl(address:HttpUrl){
+        check(address,"bili")
+        requireUser((address.host.endsWith(".bilivideo.com")||address.host.endsWith(".bilivideo.cn"))&&
+            address.encodedPath.endsWith(".m4s")&&address.fragment==null,"不支持此音视频地址")
+    }
+    fun biliHeader(id:String,url:String,end:Int):JSONObject{
+        requireUser(validId(id)&&id.startsWith("BV")&&end in 63 until 262144,"不支持此音视频索引")
+        trackUrl(url.toHttpUrl())
+        return open(url,"bili",probe=end+1).use{
+            val range=it.header("Content-Range").orEmpty()
+            val total=range.substringAfter('/').toLongOrNull()?:0L
+            requireUser(it.code==206&&total>end+1&&range=="bytes 0-$end/$total","平台未提供分段播放")
+            val bytes=it.peekBody(end+2L).bytes()
+            requireUser(bytes.size==end+1,"索引不完整")
+            JSONObject().put("total",total).put("header",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP))
+        }
+    }
     fun validate(id:String,m:JSONObject,download:Boolean=false) {
         val site=m.getString("site")
         val expected=when {id.startsWith("BV")->"bili";id.startsWith("VIDE")->"cctv";else->"douyin"}
-        requireUser(validId(id) && site==expected && m.getString("kind")==if(site=="cctv")"hls" else "mp4","节目来源异常")
+        requireUser(validId(id)&&site==expected,"节目来源异常")
+        if(m.getString("kind")=="dash"){
+            val dash=m.getJSONObject("dash")
+            val video=dash.getJSONObject("video").getLong("bytes")
+            val audio=dash.getJSONObject("audio").getLong("bytes")
+            requireUser(site=="bili"&&video in 64L..137438953472L&&audio in 64L..137438953472L&&
+                m.getLong("size")==video+audio&&m.getString("url")!=m.getString("audioUrl"),"音视频索引无效")
+            trackUrl(m.getString("url").toHttpUrl())
+            trackUrl(m.getString("audioUrl").toHttpUrl())
+        }else requireUser(!m.has("audioUrl")&&!m.has("dash")&&m.getString("kind")==if(site=="cctv")"hls" else "mp4","节目来源异常")
         check(m.getString("url").toHttpUrl(),site)
         if (site=="cctv" && download) {
             if(m.has("rendition"))requireUser(m.optString("rendition").matches(Regex("[0-9]{1,5}x[0-9]{1,5}@[0-9]{1,12}")),"画质标识异常")

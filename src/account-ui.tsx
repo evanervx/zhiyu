@@ -93,6 +93,10 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     if(!active(state))return
     token.current[site]++
     warned.current[site]=false
+    if(site==='douyin'){
+      setPause(0)
+      try{localStorage.removeItem(pauseKey)}catch{}
+    }
     save(site,true);apply(site,state)
     note(labels[site]+'已连接')
   }
@@ -127,7 +131,7 @@ export function AccountSettings({accounts,open,confirm}:{
   }
   return <div className="setting account-setting">
     <div><strong>平台账号管理</strong>
-      <small>用平台 App 扫码。登录仅在这台设备生效，公开节目可直接观看。</small>
+      <small>在官方页登录，仅在本机生效。抖音可按页面提示选验证码或扫码。</small>
     </div>
     <div className="connected-sites">
       {providers.map(site=>{
@@ -141,7 +145,7 @@ export function AccountSettings({accounts,open,confirm}:{
           <div className="site-actions">
             {ok?<button className="round" disabled={!!pending} data-key={'check-'+site} title="重新核对" aria-label={'核对'+labels[site]+'登录状态'} onClick={()=>refresh(site)}><RefreshCw/></button>:
               <button className="action compact glass" disabled={!!pending} aria-disabled={paused||!!pending} data-key={'login-'+site}
-                onClick={()=>{if(site!=='douyin'||!paused&&Date.now()>=pauseUntil)open(site)}}>{paused?'本机暂停 '+seconds+' 秒':<><QrCode/>{linked[site]?'重新登录':'扫码登录'}</>}</button>}
+                onClick={()=>{if(site!=='douyin'||!paused&&Date.now()>=pauseUntil)open(site)}}>{paused?'本机暂停 '+seconds+' 秒':<><QrCode/>{linked[site]?'重新登录':site==='douyin'?'去登录':'扫码登录'}</>}</button>}
             {linked[site]&&<button className="round" disabled={!!pending} data-key={'logout-'+site} title="退出登录" aria-label={'退出'+labels[site]+'登录'} onClick={()=>confirm(site)}><LogOut/></button>}
           </div>
         </div>
@@ -149,7 +153,7 @@ export function AccountSettings({accounts,open,confirm}:{
     </div>
     {seconds>0?<div className="login-pause" role="alert">
       <b>抖音提示访问太频繁</b>
-      <span>本机已暂停登录，请稍后手动重试。期间仍可观看公开节目。</span>
+      <span>本机暂停重新打开登录页。请稍后再试，公开节目仍可观看。</span>
     </div>:<small>登录后仍使用知屿播放器，画质和下载以平台实际提供的片源为准。</small>}
   </div>
 }

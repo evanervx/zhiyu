@@ -18,7 +18,7 @@ test('account pages only accept the provider, selected post and current chapter'
   assert.ok(!allowPlatform({site:'bili'},'https://www.bilibili.com/video/'+id+'/'))
   assert.ok(!allowPlatform({site:'douyin'},'https://www.douyin.com.invalid/'))
   assert.ok(allowPlatform({site:'douyin'},'https://www.douyin.com/'))
-  assert.equal(platformTarget({site:'douyin'}),'https://www.douyin.com/user/self')
+  assert.equal(platformTarget({site:'douyin'}),'https://www.douyin.com/')
   assert.ok(allowPlatform({site:'douyin'},'https://www.douyin.com/jingxuan?recommend=1'))
   assert.ok(!allowPlatform({site:'douyin'},'https://www.douyin.com/jingxuan/other'))
   const d={site:'douyin',video:'7532731746203274536'}
@@ -28,12 +28,14 @@ test('account pages only accept the provider, selected post and current chapter'
   assert.equal(platformOf({channel:{site:'bili',source:'cctv'}}),undefined)
   assert.equal(platformOf({channel:{site:'douyin',pending:'not live'}}),undefined)
 })
-test('session metadata is restricted to two exact first-party query shapes',()=>{
+test('session metadata is restricted to exact first-party view, MP4 and DASH queries',()=>{
   const origin='https://api.bilibili.com'
   const view=origin+'/x/web-interface/view?bvid=BV1ZpkfzDEwo'
   const play=origin+'/x/player/playurl?bvid=BV1ZpkfzDEwo&cid=888&qn=80&fnval=1&platform=html5'
+  const dash=play.replace('1&platform=html5','16&platform=pc')
+  assert.ok(biliAccountRequest(dash))
   for(const path of [view,play])assert.ok(biliAccountRequest(path))
-  for(const path of [view+'#',view+'&callback=other',play+'&foo=1',play.replace('qn=80','qn=112'),play.replace('https','http'),view.replace('api.','evil.'),origin+'/x/web-interface/nav',null,'https://www.douyin.com/'])assert.equal(biliAccountRequest(path),false)
+  for(const path of [dash.replace('qn=80','qn=64'),dash.replace('platform=pc','platform=html5'),dash+'&foo=1',view+'#',view+'&callback=other',play+'&foo=1',play.replace('qn=80','qn=112'),play.replace('https','http'),view.replace('api.','evil.'),origin+'/x/web-interface/nav',null,'https://www.douyin.com/'])assert.equal(biliAccountRequest(path),false)
 })
 test('Bilibili counters agree across public lists and single post views, including chapters',()=>{
   const id='BV1ZpkfzDEwo'

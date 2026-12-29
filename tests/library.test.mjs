@@ -192,3 +192,48 @@ test('redirect off the allowed host is refused before sending a second request',
   assert.equal(calls,1)
   await assert.rejects(readText(response(Buffer.alloc(24)),10),/过大/)
 })
+
+const pair={
+  kind:'dash',site:'bili',url:'https://test.bilivideo.com/v.m4s?expires=123',audioUrl:'https://test.bilivideo.com/a.m4s?expires=456',
+  size:2*file.length,dash:Object.fromEntries(['video','audio'].map(key=>[key,{
+    init:900,first:1000,bytes:file.length,codec:key==='video'?'avc1.640028':'mp4a.40.2',
+    sizes:[file.length-1000],times:[4.8],extra:'untrusted'
+  }]))
+}
+test('paired transfers resume inside audio without replacing video, store no network addresses on disk',async t=>{
+  const lib=testLibrary(t),calls=[]
+  const sound=Buffer.from(file)
+  sound.fill(28,24)
+  fake(t,(url,range)=>{
+    const audio=url.includes('/a.m4s'),at=Number(range?.match(/\d+/)?.[0]||0)
+    calls.push([audio,at])
+    const blob=audio?sound:file
+    return response(blob.subarray(at),{etag:audio?'sound':'picture','content-range':'bytes '+at+'-'+(blob.length-1)+'/'+blob.length},range?206:200,audio?6:0)
+  })
+  lib.add(a,pair)
+  await waitFor(lib,a,j=>j.bytes>file.length)
+  await lib.pause(a)
+  const [part]=lib.list()
+  assert.ok(part.bytes>file.length&&part.bytes<pair.size)
+  const reopen=new Library(lib.root)
+  reopen.add(a,{...pair,url:pair.url+'0',audioUrl:pair.audioUrl+'0'})
+  const done=await waitFor(reopen,a,'done')
+  assert.equal(done.total,pair.size)
+  assert.deepEqual(calls,[[false,0],[true,0],[true,part.bytes-file.length]])
+  assert.deepEqual(fs.readFileSync(reopen.local(a).file),Buffer.concat([file,sound]))
+  assert.doesNotMatch(fs.readFileSync(path.join(lib.root,'offline-v1.json'),'utf8'),/expires|untrusted|https:/)
+})
+test('truncated audio prevents completion, and a different format restarts from byte zero',async t=>{
+  const lib=testLibrary(t)
+  fake(t,(url,range)=>{
+    assert.equal(range,undefined)
+    return response(url.includes('/a.m4s')?file.subarray(0,5000):file,{etag:'track'})
+  })
+  lib.add(a,pair)
+  await waitFor(lib,a,'failed')
+  assert.throws(()=>lib.local(a))
+  lib.add(a,clip)
+  const done=await waitFor(lib,a,'done')
+  assert.equal(done.total,file.length)
+  assert.deepEqual(fs.readFileSync(lib.local(a).file),file)
+})

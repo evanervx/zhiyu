@@ -51,7 +51,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
                 requireUser(id.matches(Regex("BV[A-Za-z0-9]{10}"))&&n in 1..50000,"节目地址无效")
                 "https://www.bilibili.com/video/"+id+"/"+(if(n>1)"?p="+n else "")
             }
-            "douyin"->if(id.isEmpty())"https://www.douyin.com/user/self" else {
+            "douyin"->if(id.isEmpty())"https://www.douyin.com/" else {
                 requireUser(id.matches(Regex("[0-9]{16,22}")),"节目地址无效")
                 "https://www.douyin.com/video/"+id
             }

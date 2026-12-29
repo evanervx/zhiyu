@@ -1,5 +1,6 @@
 import type { Call, NativeEvent, Quality, Target, Variant } from './types'
 import { mp4Height, qualityChoices } from './playback'
+import {androidMedia,selectDash,type HighSource} from './dash'
 import { biliProbe } from './media'
 import {biliAccountRequest} from './platform'
 type ResponseCallback = (id:string, ok:boolean, data:any)=>void
@@ -25,11 +26,12 @@ window.zhiyuEvent=e=>window.dispatchEvent(new CustomEvent('native',{detail:e}))
 export const call:Call=(async (op:string,params?:any)=>{
   if(window.ZhiyuDesktop) return (window.ZhiyuDesktop.call as any)(op,params)
   if(!window.ZhiyuAndroid)throw Error('请通过知屿客户端打开')
+  const args=params?.media?{...params,media:androidMedia(params.media)}:params||{}
   const id=String(++sequence)
   return new Promise((yes,no)=>{
     const timer=window.setTimeout(()=>{pending.delete(id); no(Error('操作超时，请重试'))},op==='choose'?300000:45000)
     pending.set(id,{yes,no,timer})
-    window.ZhiyuAndroid!.invoke(id,op,JSON.stringify(params||{}))
+    window.ZhiyuAndroid!.invoke(id,op,JSON.stringify(args))
   })
 }) as Call
 let linkedBili=false
@@ -70,6 +72,24 @@ export async function read(url:string){
   }catch{throw Error('平台未返回有效节目资料')}
   return text
 }
+// Use the same app-owned Bilibili session as the view check. The session is
+// never sent to CDN hosts. A guest response cannot stand in for this request.
+const signedHigh:HighSource=async(id,cid,duration)=>{
+  const [bvid,suffix]=id.split('_p')
+  if(!linkedBili||suffix&&suffix!==cid||!(duration>0))return
+  const url='https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn=80&fnval=16&platform=pc'
+  if(!biliAccountRequest(url))return
+  try{
+    const result=JSON.parse(await call('accountText',{url}))
+    if(result.code===-101){expired();return}
+    if(!linkedBili||result.code!==0)return
+    const media=await selectDash(id,result.data,duration,(id,url,end)=>call('biliHeader',{id,url,end}))
+    if(linkedBili)return media
+  }catch(err){
+    if(errorMessage(err).includes('登录已失效'))expired()
+  }
+}
+export function highSource(){return linkedBili?signedHigh:undefined}
 // Only inspect other renditions when the viewer opens the menu. The playing
 // rendition already has reliable dimensions from the actual video decoder.
 export function getChoices(id:string,variants:Variant[],served:Quality,pixels:string){
@@ -77,6 +97,10 @@ export function getChoices(id:string,variants:Variant[],served:Quality,pixels:st
     let expired=false
     let timer:number|undefined
     const inspect=async()=>{
+      if(variant.key==='high'&&variant.cid&&variant.duration&&linkedBili){
+        if(await signedHigh(id,variant.cid,variant.duration))return 1080
+        if(expired)return
+      }
       const url=variant.cid?await biliProbe(id,variant,read):variant.probe
       if(expired||!url)return
       const sample=await call('sample',{id,url})

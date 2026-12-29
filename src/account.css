@@ -20,7 +20,7 @@
 .portal-text{min-width:0;gap:.8rem}
 .portal-copy{min-width:0}
 .portal-copy b,.portal-copy small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.portal-copy small{font-size:.8rem}
+.portal-copy small{font-size:.8rem;white-space:normal;line-height:1.45;overflow-wrap:break-word}
 .portal-buttons{gap:.4rem;flex:none}
 .portal-bar .compact{padding:0 .9rem}
 .portal-bar .round{width:2.35rem;height:2.35rem}

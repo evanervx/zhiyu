@@ -155,7 +155,7 @@ class PlayerActivity:Activity() {
                 try{
                     val media=JSONObject(data.getString("media")?:throw Notice("片源无效"))
                     Network.validate(id,media)
-                    val source=LocalVideo(android.net.Uri.parse(media.getString("url")),media.getString("kind")=="hls")
+                    val source=LocalVideo.online(media)
                     if(expectedHeight>0&&media.optString("served",choice)!=choice){
                         rejectChange("该画质已不可用，已保留原播放");return
                     }
@@ -291,7 +291,7 @@ class PlayerActivity:Activity() {
                 }
                 val item=if(media==null)Transfers.local(this,id)else {
                     Network.validate(id,media)
-                    LocalVideo(android.net.Uri.parse(media.getString("url")),media.getString("kind")=="hls")
+                    LocalVideo.online(media)
                 }
                 runOnUiThread{
                     if(!isFinishing&&!isDestroyed){
@@ -378,8 +378,12 @@ class PlayerActivity:Activity() {
                 if(state==Player.STATE_ENDED)finish()
             }
         })
-        val item=MediaItem.Builder().setUri(source.uri).setMimeType(if(source.hls)MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4).build()
-        engine.setMediaItem(item,position);engine.prepare();engine.playWhenReady=autoplay&&started
+        if(source.audio!=null)engine.setMediaSource(source.paired(data),position)
+        else{
+            val item=MediaItem.Builder().setUri(source.uri).setMimeType(if(source.hls)MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4).build()
+            engine.setMediaItem(item,position)
+        }
+        engine.prepare();engine.playWhenReady=autoplay&&started
     }
     override fun dispatchKeyEvent(e:KeyEvent):Boolean{
         val p=player ?: return super.dispatchKeyEvent(e)

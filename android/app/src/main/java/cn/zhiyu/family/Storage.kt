@@ -27,7 +27,7 @@ internal data class Destination(
     val folder:File?=null, val tree:DocumentFile?=null
 ) {
     private fun file(name:String):File {
-        requireUser(name.matches(Regex("zy_[a-f0-9]{32}\\.(part|mp4|ts)")),"存储记录无效")
+        requireUser(name.matches(Regex("zy_[a-f0-9]{32}\\.(part|mp4|ts|dash)")),"存储记录无效")
         return File(requireNotNull(folder),name)
     }
     fun existing(name:String):DocumentFile? {
@@ -71,9 +71,9 @@ internal data class Destination(
             requireUser(probe.delete(),"无法移除 U 盘上的测试文件，请检查权限")
         }
     }
-    fun ready(doc:DocumentFile,mp4:Boolean):String {
+    fun ready(doc:DocumentFile,mp4:Boolean,dash:Boolean=false):String {
         val name=doc.name?:throw Notice("无法获取保存文件名")
-        val dest=name.substringBefore(".part")+(if(mp4)".mp4" else ".ts")
+        val dest=name.substringBefore(".part")+(if(dash)".dash" else if(mp4)".mp4" else ".ts")
         requireUser(existing(dest)==null&&doc.renameTo(dest),"存储设备未能完成文件保存")
         return doc.name ?:dest
     }

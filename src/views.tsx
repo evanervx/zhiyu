@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react'
-import {Home, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
+import {Home, WifiOff, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
   ListVideo, Check, Download, Pause, ArrowUpRight, BookmarkCheck, HardDrive, Usb, RefreshCw,
   Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film, Ellipsis} from 'lucide-react'
 import {PageStats,VideoLine} from './video-details'
@@ -18,13 +18,14 @@ export const tv=target==='tv'
 export const destination=tv?'U 盘':'本机'
 type Action=()=>void
 export const MiniBack=({back}:{back:Action})=><button data-key="go-back" className="round back" aria-label="返回" onClick={back}><ChevronLeft/></button>
-export function Header({page,go,back,pending}:{page:Page;go:(p:Page)=>void;back:Action;pending:number}){
+export function Header({page,go,back,pending,offline}:{page:Page;go:(p:Page)=>void;back:Action;pending:number;offline:boolean}){
   const inner=page==='detail'||page==='settings'||page==='search'||page==='manage'
   return <header className={'topline '+(inner?'inner':'')}>
     {inner&&<MiniBack back={back}/>}
     <button className="brand" aria-label="知屿首页" data-key="brand" onClick={()=>go('home')}><img src="logo.svg" alt=""/><b>知屿</b></button>
     <nav className="nav">{routes.map(([key,title,Icon])=><button key={key} data-key={'nav-'+key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><span className="navicon"><Icon/></span>{title}{key==='downloads'&&pending>0&&<i className="dot"/>}</button>)}</nav>
     <div className="toolbar">
+      {offline&&page!=='downloads'&&page!=='manage'&&page!=='settings'&&<button className="offline" data-key="offline-downloads" title="已离线，查看下载" aria-label="已离线，查看下载" onClick={()=>go('downloads')}><WifiOff/><span>已离线</span></button>}
       <button className="round" data-key="search" aria-label="搜索" onClick={()=>go('search')}><Search/></button>
       <button className="round" data-key="settings" aria-label="设置" onClick={()=>go('settings')}><Settings2/></button>
     </div>
@@ -156,10 +157,12 @@ export function Shelf({name,more,children,first}:{name:string;more?:Action;child
     </div>
   </section>
 }
+export function partLabel(c:Channel,ep:Episode){
+  return c.owner&&ep.number?' · P'+ep.number:''
+}
 export function EpisodePic({c,ep}:{c:Channel;ep:Episode}){
   return <div className="thumb">
     <Original id={c.id} ep={ep}/>
-    {c.owner&&ep.number&&<span className="stamp part">P{ep.number}</span>}
     {ep.duration&&<span className="stamp">{ep.duration}</span>}
   </div>
 }
@@ -244,13 +247,32 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,detai
     })
   }
   useEffect(()=>{
-    for(const list of [seriesList.current,pageList.current]){
-      const item=list?.querySelector<HTMLButtonElement>('.active')
-      if(!list||!item)continue
-      const area=list.getBoundingClientRect(), rect=item.getBoundingClientRect()
-      if(rect.left<area.left||rect.right>area.right)list.scrollLeft+=rect.left-area.left+(rect.width-area.width)/2
+    // Rotation and split screen can push the current page out of the row.
+    // Recenter only on layout/selection changes, never while the user swipes.
+    const rows=[seriesList.current,pageList.current].filter((x):x is HTMLDivElement=>!!x)
+    const edges=()=>{
+      for(const row of rows){
+        row.classList.toggle('more-left',row.scrollLeft>2)
+        row.classList.toggle('more-right',row.scrollWidth-row.clientWidth-row.scrollLeft>2)
+      }
     }
-  },[batch,group,expanded,searching])
+    const align=()=>{
+      for(const list of rows){
+        const item=list.querySelector<HTMLButtonElement>('.active')
+        if(!item)continue
+        const area=list.getBoundingClientRect(),rect=item.getBoundingClientRect()
+        if(rect.left<area.left+5||rect.right>area.right-5)list.scrollLeft+=rect.left-area.left+(rect.width-area.width)/2
+      }
+      edges()
+    }
+    align()
+    window.addEventListener('resize',align)
+    for(const row of rows)row.addEventListener('scroll',edges,{passive:true})
+    return ()=>{
+      window.removeEventListener('resize',align)
+      for(const row of rows)row.removeEventListener('scroll',edges)
+    }
+  },[batch,group,expanded,searching,pages,groups.length])
   const job=e&&jobs[e.id]
   const prog=e&&history[e.id]
   return <div className="detail">
@@ -319,7 +341,7 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,detai
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
             <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
               <EpisodePic ep={ep} c={c}/>
-              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
+              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
                 {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
               </div>
             </button>
@@ -355,7 +377,7 @@ export function Downloads({list,items,disk,choose,activate,remove,play,go}:{
         const done=j.state==='done'
         return <div key={j.id} className="download-row">
           <button data-key={'local-'+j.id} className="ep-main" onClick={()=>done?play(items[j.id]):activate(j)}>
-            <EpisodePic ep={e} c={c}/><div><small>{c.name}{done&&' · '+metric(j.bytes)}</small><b>{e.title}</b><VideoLine ep={e}/>
+            <EpisodePic ep={e} c={c}/><div><small>{c.name}{partLabel(c,e)}{done&&' · '+metric(j.bytes)}</small><b>{e.title}</b><VideoLine ep={e}/>
             {done?<small className="gold">{tv?'已存入 U 盘 · 离线可看':'已下载 · 离线可看'}</small>:<Transfer job={j}/>}
           </div></button>
           <button className="round" data-key={'action-'+j.id} aria-label={done?'离线播放':downloadAction(j)} onClick={()=>done?play(items[j.id]):activate(j)}>{done?<Play fill="currentColor"/>:<StatusIcon job={j}/>}</button>

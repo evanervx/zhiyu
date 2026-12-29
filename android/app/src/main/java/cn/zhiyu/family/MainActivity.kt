@@ -241,6 +241,7 @@ class MainActivity:Activity(){
                         "transferProgress" -> Transfers.progress()
                         "storage" -> Storage.info(c)
                         "choose" -> {runOnUiThread{picker(id)};return@execute}
+                        "biliHeader" -> Network.biliHeader(p.getString("id"),p.getString("url"),p.getInt("end"))
                         "sample" -> Network.sample(p.getString("id"),p.getString("url"))
                         "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
                         "play" -> {play(id,p);return@execute}

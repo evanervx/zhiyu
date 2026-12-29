@@ -89,6 +89,11 @@ test('Bilibili delivery nodes require a matching official MP4 redirect on every 
   for(const host of ['sd15.huatongcloud.com','txl3.nexitech.cn']){
     const dest='https://'+host+path+'?a=2'
     assert.ok(deliveryRedirect(source,dest,'bili'))
+    const track=source.replace('.mp4','.m4s'),target=dest.replace('.mp4','.m4s')
+    assert.ok(deliveryRedirect(track,target,'bili'))
+    assert.ok(!deliveryRedirect(source,target,'bili'))
+    assert.ok(!deliveryRedirect(track,dest,'bili'))
+    assert.throws(()=>checkUrl(target,'bili'))
     assert.throws(()=>checkUrl(dest,'bili'))
     assert.throws(()=>guardMedia(planet.episode.id,{site:'bili',kind:'mp4',url:dest}))
     assert.equal(deliveryRedirect(undefined,dest,'bili'),false)

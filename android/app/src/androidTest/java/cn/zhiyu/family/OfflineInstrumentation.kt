@@ -54,6 +54,11 @@ class OfflineInstrumentation:Instrumentation(){
             for(host in listOf("sd15.huatongcloud.com","txl3.nexitech.cn")){
                 val target=("https://"+host+path+"?b=2").toHttpUrl()
                 check(Network.deliveryRedirect(source,target,"bili"))
+                val fragment=path.replace(".mp4",".m4s")
+                val remote=target.newBuilder().encodedPath(fragment).build()
+                check(Network.deliveryRedirect(source.newBuilder().encodedPath(fragment).build(),remote,"bili"))
+                check(!Network.deliveryRedirect(source,remote,"bili"))
+                check(runCatching{Network.check(remote,"bili")}.isFailure)
                 check(!Network.deliveryRedirect(null,target,"bili"))
                 check(!Network.deliveryRedirect(source,target,"douyin"))
                 check(!Network.deliveryRedirect(source,target.newBuilder().port(444).build(),"bili"))
@@ -120,14 +125,65 @@ class OfflineInstrumentation:Instrumentation(){
         check(state("douyin")=="guest")
         pass("isolated app markers, rejected destination and per-site sign-out")
         checkLoginPage(app)
+        checkHome(app)
     }
+    // Exercise the production UI on the actual system WebView of the empty,
+    // offline emulator. No HTML fixtures, touch coordinates or account input.
+    private fun checkHome(ctx:Context){
+        val activity=startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try{
+            val root=activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val browser=root.getChildAt(0) as android.webkit.WebView
+            fun eval(code:String):String{
+                val done=CountDownLatch(1)
+                var result=""
+                runOnMainSync{browser.evaluateJavascript(code){result=it.orEmpty();done.countDown()}}
+                check(done.await(6,TimeUnit.SECONDS)){"WebView did not answer"}
+                return result
+            }
+            fun ready(selector:String){
+                val deadline=SystemClock.elapsedRealtime()+18_000
+                while(eval("!!document.querySelector('$selector')")!="true"){
+                    check(SystemClock.elapsedRealtime()<deadline){"Did not render $selector"}
+                    SystemClock.sleep(180)
+                }
+                SystemClock.sleep(450)
+            }
+            ready(".home-first .card")
+            val metrics=JSONArray(eval("""(()=>{
+                const box=s=>document.querySelector(s).getBoundingClientRect()
+                const a=box('.home-first .card'),b=box('.home-first .card:nth-child(2)')
+                const nav=box('.nav'),title=box('.hero h1')
+                return [innerWidth,innerHeight,Math.round(a.width),Math.abs(a.width-b.width)<2,
+                    nav.bottom<=title.top||nav.top>=innerHeight-95,
+                    Math.abs(box('.home-first .thumb').width-a.width)<2,
+                    document.documentElement.classList.contains('no-flex-gap')]
+            })()"""))
+            check(metrics.getBoolean(3)&&metrics.getBoolean(4)&&metrics.getBoolean(5)){"Uneven cards or navigation overlap: $metrics"}
+            check(metrics.getInt(2)>metrics.getInt(0)/5){"Small covers: $metrics"}
+            pass("WebView viewport "+metrics.getInt(0)+"x"+metrics.getInt(1)+" card "+metrics.getInt(2)+"px, fallback spacing "+metrics.getBoolean(6))
+            eval("document.querySelector('[data-key=nav-explore]').click()")
+            ready(".grid .card")
+            eval("""Array.from(document.querySelectorAll('.grid .card')).find(x=>x.textContent.includes('稚嫩的魔法师')).click()""")
+            ready(".episodes .ep-main")
+            val gap=eval("""Math.min(...Array.from(document.querySelectorAll('.ep-main'),row=>
+                Math.floor(row.lastElementChild.getBoundingClientRect().left-row.firstElementChild.getBoundingClientRect().right)))""")
+            check((gap.toIntOrNull()?:0)>=6){"No cover spacing: $gap"}
+            pass("episode cover and title gap "+gap+"px")
+            eval("document.querySelector('[data-key=settings]').click()")
+            ready(".account-setting")
+            check(eval("Array.from(document.querySelectorAll('.connection')).every(c=>c.scrollWidth<=c.clientWidth+2)")=="true")
+            pass("settings login buttons fit")
+        }finally{runOnMainSync{activity.finish()}}
+    }
+
     // Exercise the actual bundled page reader in the device WebView. Only
     // static, in-memory markup is supplied and networking stays disabled.
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun checkLoginPage(app:Context){
         val reader=app.assets.open("platform-page.js").bufferedReader().use{it.readText()}
         val html="""<!doctype html><meta charset=utf-8><h2>扫码登录</h2><p>二维码失效<br>点击刷新</p>
-            <section>验证码登录</section><aside>访问太频繁，请稍后再试</aside>"""
+            <div>验证码登录</div><aside>访问太频繁，请稍后再试</aside>"""
         val code="""(()=>{
             $reader
             const state=()=>ZhiyuSite.inspect({site:'douyin',action:'inspect'}).state
@@ -190,20 +246,38 @@ class OfflineInstrumentation:Instrumentation(){
         }
         return JSONObject().put("url",base+"demo.m3u8").put("site","cctv").put("kind","hls").put("segments",list)
     }
+    private fun dash():JSONObject{
+        fun size(name:String)=context.assets.open(name).use{it.available().toLong()}
+        val video=size("dash-v.m4s")
+        val audio=size("dash-a.m4s")
+        return JSONObject().put("site","bili").put("kind","dash").put("size",video+audio)
+            .put("url","https://test.bilivideo.com/dash-v.m4s").put("audioUrl","https://test.bilivideo.com/dash-a.m4s")
+            .put("dash",JSONObject().put("video",JSONObject().put("bytes",video)).put("audio",JSONObject().put("bytes",audio)))
+    }
     private fun runFiles(dest:Destination){
         dest.verifyWritable()
         pass(dest.label+" storage probe read / seek / rename / cleanup")
-        for(m in listOf(mp4(),hls())){
+        for(m in listOf(mp4(),dash(),hls())){
             val mp4=m.getString("kind")=="mp4"
-            val id=if(mp4)bvid else videoId
+            val paired=m.getString("kind")=="dash"
+            val id=if(mp4||paired)bvid else videoId
             Network.validate(id,m,true)
-            val job=Entry(JSONObject().put("id",id).put("kind",m.getString("kind")).put("volume",dest.key))
+            val split=if(paired)m.getJSONObject("dash").getJSONObject("video").getLong("bytes") else 0L
+            val job=Entry(JSONObject().put("id",id).put("kind",m.getString("kind")).put("volume",dest.key)
+                .put("split",split).put("total",m.optLong("size")))
+            if(paired){
+                val testSource=LocalVideo.online(JSONObject(m.toString()).put("url","asset:///dash-v.m4s").put("audioUrl","asset:///dash-a.m4s"))
+                decode(testSource)
+                pass("separate video and audio inputs via local assets")
+                val invalid=JSONObject(m.toString()).put("audioUrl","https://invalid.invalid/dash-a.m4s")
+                check(runCatching{Network.validate(id,invalid,true)}.isFailure)
+            }
             val file=dest.create()
             var saved:DocumentFile?=null
             try{
                 val reader:MediaReader={u,_,offset,_->
                     val name=u.substringAfterLast('/')
-                    check(name=="sample.mp4"||Regex("demo[0-9]+\\.ts").matches(name))
+                    check(name in listOf("sample.mp4","dash-v.m4s","dash-a.m4s")||Regex("demo[0-9]+\\.ts").matches(name))
                     val body=context.assets.open(name).use{it.readBytes()}
                     val slice=body.copyOfRange(offset.toInt(),body.size)
                     Response.Builder().request(Request.Builder().url(u).build()).protocol(Protocol.HTTP_1_1)
@@ -229,7 +303,7 @@ class OfflineInstrumentation:Instrumentation(){
                     Transfers.copy(job,m,dest,file,{_,_->job.stopping=true},reader)
                 }catch(e:java.io.IOException){paused=job.stopping}
                 check(paused&&job.bytes>0)
-                if(mp4)check(job.bytes<job.total) else {
+                if(mp4||paired)check(job.bytes<job.total) else {
                     val info=job.snapshot(false)
                     check(info.getLong("total")==0L&&info.getInt("completedSegments")==1)
                     check(info.getInt("totalSegments")==m.getJSONArray("segments").length()&&info.getInt("totalSegments")>1)
@@ -245,13 +319,13 @@ class OfflineInstrumentation:Instrumentation(){
                 var first=true
                 Transfers.copy(resume,m,dest,file,{_,_->}){addr,site,offset,call->
                     if(first){
-                        if(mp4)check(offset==job.bytes)else check(addr.endsWith("demo1.ts"))
+                        if(mp4||paired)check(offset==job.bytes)else check(addr.endsWith("demo1.ts"))
                         first=false
                     }
                     reader(addr,site,offset,call)
                 }
                 check(!first&&resume.total>0&&resume.bytes==resume.total&&resume.bytes==file.length())
-                val newName=dest.ready(file,mp4)
+                val newName=dest.ready(file,mp4,paired)
                 saved=checkNotNull(dest.existing(newName))
                 check(saved.length()==resume.bytes)
                 pass(dest.label+" "+m.getString("kind")+" pause / resume / finalize "+resume.bytes)
@@ -278,7 +352,12 @@ class OfflineInstrumentation:Instrumentation(){
                 override fun onPlaybackStateChanged(state:Int){if(state==Player.STATE_READY)ready.countDown()}
             })
             val type=if(src.hls)MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4
-            engine.setMediaItem(MediaItem.Builder().setUri(src.uri).setMimeType(type).build())
+            if(src.audio!=null){
+                val data=if(src.split==0L)androidx.media3.datasource.DataSource.Factory{androidx.media3.datasource.AssetDataSource(context)}
+                    else androidx.media3.datasource.DefaultDataSource.Factory(targetContext)
+                engine.setMediaSource(src.paired(data))
+            }
+            else engine.setMediaItem(MediaItem.Builder().setUri(src.uri).setMimeType(type).build())
             engine.prepare()
         }
         try{
@@ -295,6 +374,12 @@ class OfflineInstrumentation:Instrumentation(){
                 issue?.let{throw it}
             }
             check(position>=10_300L){"seek failed"}
+            if(src.audio!=null){
+                var tracks=false
+                runOnMainSync{tracks=engine.videoFormat?.height==1080&&engine.videoFormat?.width==1920&&engine.audioFormat?.sampleMimeType==MimeTypes.AUDIO_AAC}
+                check(tracks){"missing 1080P or AAC"}
+                pass("paired tracks 1920x1080 + AAC, position "+position)
+            }
         }finally{runOnMainSync{engine.release()}}
     }
 }

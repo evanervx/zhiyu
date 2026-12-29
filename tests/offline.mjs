@@ -54,6 +54,10 @@ async function open(offline){
       else if(path.endsWith('getHttpVideoInfo.do')){
         body=Buffer.from(JSON.stringify({ack:'yes',play:1,public:1,is_preview:0,is_protected:0,is_invalid_copyright:0,allow_download:true,hls_url:'https://newcntv.qcloudcdn.com/demo.m3u8'}))
       }else if(/^\/demo(?:\.m3u8|\d+\.ts)$/.test(path))body=fs.readFileSync(dir+path)
+      else if(/^\/dash-[va]\.m4s$/.test(path)){
+        if(Object.keys(options.headers).some(k=>k.toLowerCase()==='cookie'))throw Error('Unexpected session on media host')
+        body=fs.readFileSync(dir+path)
+      }
       else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
       // Simulate the 720P alternate header while the actual fixture decodes at 360P.
@@ -64,15 +68,18 @@ async function open(offline){
       }
       const offset=Number(options.headers.Range?.match(/\d+/)?.[0]||0)
       const size=body.length
+      const requested=options.headers.Range?.match(/^bytes=\d+-(\d+)$/)
+      const limit=requested?Math.min(size,Number(requested[1])+1):size
       const result=Readable.from((async function*(){
-        for(let i=offset;i<size;i+=16384){
+        for(let i=offset;i<limit;i+=16384){
+          if(path.endsWith('.m4s')&&!requested)await new Promise(r=>setTimeout(r,9))
           if(body===binary||path.endsWith('.ts'))await new Promise(r=>setTimeout(r,42))
           if(options.signal?.aborted)throw Error('Cancelled')
-          yield body.subarray(i,i+16384)
+          yield body.subarray(i,Math.min(limit,i+16384))
         }
       })())
-      result.headers={'content-length':String(size-offset),etag:'"local-qa"','content-range':'bytes '+offset+'-'+(size-1)+'/'+size}
-      result.statusCode=offset?206:200
+      result.headers={'content-length':String(limit-offset),etag:'"local-qa"','content-range':'bytes '+offset+'-'+(limit-1)+'/'+size}
+      result.statusCode=options.headers.Range?206:200
       result.complete=true
       if(path==='/x/player/playurl'&&globalThis.rejectQuality)globalThis.releaseQuality=()=>ready(result)
       else queueMicrotask(()=>ready(result))
@@ -110,6 +117,7 @@ async function signedPlayback(){
         if(u.searchParams.get('bvid')===e.id){
           if(u.pathname==='/x/web-interface/view')return data({bvid:e.id,cid:e.cid,owner:{mid:e.owner},duration:17,rights:{download:1}})
           if(u.pathname==='/x/player/playurl'&&u.searchParams.get('cid')===String(e.cid)){
+            if(u.searchParams.get('fnval')==='16')return data({quality:globalThis.pair?80:64,accept_quality:[80,64,16],timelength:17000,dash:globalThis.pair||{video:[],audio:[]}})
             globalThis.signedRequests.push(u.searchParams.get('qn'))
             return data({accept_quality:[80,64,16],quality:64,format:'mp4720',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4?logged'}]})
           }
@@ -142,7 +150,7 @@ async function signedPlayback(){
   await page.waitForFunction(()=>document.querySelector('video').paused)
   await page.locator('video').evaluate(v=>{v.currentTime=4})
   await page.waitForFunction(()=>{const v=document.querySelector('video');return !v.seeking&&v.currentTime>=4})
-  if(process.env.ZHIYU_PREVIEWS==='1')await page.screenshot({path:'.tools/qa-034/app-play.png'})
+  if(process.env.ZHIYU_PREVIEWS==='1')await page.screenshot({path:'.tools/qa-035/app-play.png'})
   await page.keyboard.press('Escape')
   await page.locator('video').waitFor({state:'detached'})
   await row.click()
@@ -160,6 +168,86 @@ async function signedPlayback(){
   assert.equal(await page.locator('.official').count(),0)
   assert.deepEqual(await app.evaluate(()=>globalThis.signedRequests),['80','80','80'])
   console.log('PASS verified session with 720P offer stays in-app, decoded size, pause, resume, download and local replay',episode.id)
+}
+async function pairedPlayback(){
+  const e=programs.langhua.find(e=>e.id==='BV1NA1CzFEzJ')
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await key('nav-downloads').click()
+  await key('remove-'+e.id).click()
+  await key('ok').click()
+  await key('local-'+e.id).waitFor({state:'detached'})
+  await key('nav-explore').click()
+  await key('grid-langhua').click()
+  const bytes=name=>fs.readFileSync(path.join(dir,name))
+  const video=bytes('dash-v.m4s'),audio=bytes('dash-a.m4s')
+  const indexed=(data,name,info)=>{
+    const start=data.indexOf('sidx')-4
+    assert.ok(start>0)
+    return {...info,baseUrl:'https://test.bilivideo.com/'+name+'?transient=do-not-store',
+      SegmentBase:{Initialization:'0-'+(start-1),indexRange:start+'-'+(start+data.readUInt32BE(start)-1)}}
+  }
+  const dash={duration:17,video:[indexed(video,'dash-v.m4s',{id:80,width:1920,height:1080,codecs:'avc1.640028',codecid:7})],
+    audio:[indexed(audio,'dash-a.m4s',{id:30280,codecs:'mp4a.40.2'})]}
+  await app.evaluate((_,pair)=>{globalThis.pair=pair;globalThis.attempts=[]},dash)
+  async function verifyPlayer(source){
+    await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.videoWidth===1920&&v.videoHeight===1080&&v.currentTime>.2&&v.webkitAudioDecodedByteCount>0})
+    const measure=await page.locator('video').evaluate(v=>({width:v.videoWidth,height:v.videoHeight,audio:v.webkitAudioDecodedByteCount,duration:v.duration}))
+    assert.ok(measure.duration>16&&measure.duration<18)
+    assert.equal(await key('play-source').innerText(),source)
+    assert.equal(await page.locator('.resolution').innerText(),'1920 × 1080')
+    assert.equal(await page.locator('.official').count(),0)
+    await page.locator('video').evaluate(v=>{v.currentTime=9.3;v.play().catch(()=>{})})
+    await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&!v.seeking&&v.currentTime>=9.6&&v.webkitAudioDecodedByteCount>0})
+    await page.mouse.move(508,443)
+    await page.getByRole('button',{name:'暂停',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('video')?.paused)
+    console.log('PASS 1080P + AAC',source,JSON.stringify(measure),'seek and pause')
+  }
+  await key('episode-'+e.id).click()
+  await verifyPlayer('在线播放')
+  assert.ok(await app.evaluate(()=>globalThis.attempts.filter(x=>x[1].endsWith('.m4s')).every(x=>/^bytes=\d+-\d+$/.test(x[2]))))
+  await key('play-quality').click()
+  await key('stream-high').waitFor()
+  assert.equal(await key('stream-high').getAttribute('aria-checked'),'true')
+  assert.match(await key('stream-high').innerText(),/1080P/)
+  if(process.env.ZHIYU_PREVIEWS==='1')await page.screenshot({path:'.tools/qa-035/paired.png'})
+  // The single-file test source is intentionally 360P. Return to the real
+  // 1080P pair from that menu while paused, with no jump to the provider page.
+  await key('stream-medium').click()
+  await page.waitForFunction(()=>document.querySelector('video')?.videoHeight===360)
+  await key('play-quality').click()
+  await key('stream-high').click()
+  await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.videoHeight===1080&&v.currentTime>=9.2&&!v.seeking})
+  assert.equal(await page.locator('.official').count(),0)
+  assert.equal(await page.locator('video').evaluate(v=>v.paused),true)
+  console.log('PASS observed MP4 resolution to verified DASH 1080P and back, position retained')
+  await key('player-download').click()
+  await key('ok').click()
+  const started=await wait(e.id,j=>j.state==='running'&&j.bytes>100000&&j.bytes<j.total)
+  assert.equal(started.total,video.length+audio.length)
+  await page.waitForFunction(()=>/\d+%/.test(document.querySelector('[data-key=player-download]')?.innerText))
+  await key('player-download').click()
+  const partial=await wait(e.id,j=>j.state==='paused')
+  assert.ok(partial.bytes>=started.bytes&&partial.bytes<video.length)
+  await page.getByRole('button',{name:'继续下载',exact:true}).waitFor()
+  await key('player-download').click()
+  await wait(e.id,j=>j.state==='done')
+  const requests=await app.evaluate(()=>globalThis.attempts)
+  assert.ok(requests.some(x=>x[1].endsWith('dash-v.m4s')&&x[2]==='bytes='+partial.bytes+'-'))
+  assert.ok(requests.some(x=>x[1].endsWith('dash-a.m4s')&&!x[2]))
+  const root=path.join(profile,'离线视频')
+  assert.ok(fs.readFileSync(path.join(root,e.id+'.video')).equals(Buffer.concat([video,audio])))
+  assert.doesNotMatch(fs.readFileSync(path.join(root,'offline-v1.json'),'utf8'),/do-not-store|https:|marker/)
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await close()
+  await open(true)
+  await key('nav-downloads').click()
+  await key('local-'+e.id).click()
+  await verifyPlayer('离线播放')
+  assert.deepEqual(await app.evaluate(()=>globalThis.attempts),[])
+  console.log('PASS paired tracks paused / resumed at',partial.bytes,'of',started.total,'unchanged bytes, no signed addresses, offline cold start')
 }
 async function checkMenu(expected){
   await page.locator('.play-menu [role=menuitemradio]').first().waitFor()
@@ -490,6 +578,7 @@ try{
   await open(false)
   page.on('pageerror',e=>errors.push(e.message))
   await signedPlayback()
+  await pairedPlayback()
   assert.deepEqual(errors,[])
 } finally {
   await close()

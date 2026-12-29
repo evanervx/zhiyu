@@ -1,5 +1,6 @@
 import https from 'node:https'
 import type { IncomingMessage } from 'node:http'
+import {maxIndex,trackUrl,validIndex} from '../src/dash.ts'
 import { checkUrl, UnsupportedSource } from '../src/media.ts'
 import type { Site, Media } from '../src/types.ts'
 
@@ -24,7 +25,11 @@ export function metaSite(link: string, expand=false): Site {
 }
 export function guardMedia(id:string, media: Media, saving=false) {
   const site=/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)?'bili':/^\d{16,22}$/.test(id)?'douyin':/^VIDE\w{10,60}$/.test(id)?'cctv':null
-  if(!site || site!==media?.site || media.kind!==(site==='cctv'?'hls':'mp4'))throw Error('节目来源不一致')
+  if(!site||site!==media?.site)throw Error('节目来源不一致')
+  if(media.kind==='dash'){
+    if(site!=='bili'||!trackUrl(media.url)||!media.audioUrl||!trackUrl(media.audioUrl)||
+      media.url===media.audioUrl||!validIndex(media.dash,media.size))throw Error('音视频索引无效')
+  }else if(media.kind!==(site==='cctv'?'hls':'mp4')||media.audioUrl||media.dash)throw Error('节目来源不一致')
   checkUrl(media.url,site)
   if(media.rendition!==undefined&&(media.kind!=='hls'||typeof media.rendition!=='string'||!/^\d{1,5}x\d{1,5}@\d{1,12}$/.test(media.rendition)))throw Error('画质标识异常')
   if(saving && media.kind==='hls'){
@@ -49,7 +54,7 @@ export function deliveryRedirect(previous:string|undefined,next:string,site:Site
   if(!previous||site!=='bili')return false
   const from=new URL(previous), to=new URL(next)
   return /^upos-[a-z0-9-]+\.bilivideo\.com$/.test(from.hostname)
-    && /^\/upgcxcode\/\d{2}\/\d{2}\/\d+\/[\w-]+\.mp4$/.test(from.pathname)
+    && /^\/upgcxcode\/\d{2}\/\d{2}\/\d+\/[\w-]+\.(?:mp4|m4s)$/.test(from.pathname)
     && from.protocol==='https:'&&!from.port&&!from.username&&!from.password
     && ['sd15.huatongcloud.com','txl3.nexitech.cn'].includes(to.hostname)
     && to.protocol==='https:'&&!to.port&&!to.username&&!to.password
@@ -76,6 +81,25 @@ export async function remote(link:string,site:Site,range?:string,signal?:AbortSi
     return {res,url:delivery?previous!:url}
   }
   throw Error('链接重定向过多')
+}
+export async function biliHeader(id:string,url:string,end:number){
+  if(!/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)||!trackUrl(url)||!Number.isSafeInteger(end)||end<63||end>=maxIndex)
+    throw Error('不支持此音视频索引')
+  const {res}=await remote(url,'bili','bytes=0-'+end,AbortSignal.timeout(5000))
+  try{
+    const total=Number(res.headers['content-range']?.split('/')[1])
+    if(res.statusCode!==206||!Number.isSafeInteger(total)||total<=end+1||
+      res.headers['content-range']!=='bytes 0-'+end+'/'+total)throw Error('平台未提供分段播放')
+    const data:Buffer[]=[]
+    let n=0
+    for await(const part of res){
+      n+=part.length
+      if(n>end+1)throw Error('索引过大')
+      data.push(part)
+    }
+    if(n!==end+1||!res.complete)throw Error('索引不完整')
+    return {total,header:Buffer.concat(data).toString('base64')}
+  }finally{res.destroy()}
 }
 export async function sample(id:string,url:string) {
   const site=id.startsWith('BV')?'bili':'douyin'

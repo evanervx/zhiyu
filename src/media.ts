@@ -1,4 +1,5 @@
 import type { Channel, Episode, Media, Selection, Site, Quality, Variant } from './types.ts'
+import type {HighSource} from './dash.ts'
 import {biliStats} from './statistics.ts'
 import {isQuality,levels} from './playback.ts'
 
@@ -108,7 +109,7 @@ function biliLevels(play:Data,requested:number,cid:string,duration:number){
   })
   return {served:levels[codes.indexOf(reported)],variants,fixedQuality:variants.length<2}
 }
-async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare):Promise<Media> {
+async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare,high?:HighSource):Promise<Media> {
   const [bvid,suffix]=ep.id.split('_p')
   const d=await biliItem(bvid,read)
   const cid=ep.cid||suffix||String(d.cid)
@@ -120,6 +121,13 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
   // A delivery failure can warrant a fresh URL. For downloads it must not lower the requested quality.
   const targets=download?[80,80,80]:quality==='low'?[16,16,16]:quality==='medium'?[64,64,16]:[80,64,16]
   const expected=page?.duration || (!d.pages?.length?d.duration:0)
+  if(quality==='high'&&high&&expected>0){
+    const hd=await high(ep.id,cid,Number(expected))
+    if(hd){
+      if(!download)hd.variants=levels.map(key=>({key,cid,duration:expected}))
+      return hd
+    }
+  }
   const rendition=(qn:number)=>readRendition(biliRendition(bvid,cid,qn),expected,read)
   const attempts=prepare?targets.length:1
   let retriedServer=false
@@ -136,7 +144,14 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
       let url:string
       try{url=official(raw,'bili')}catch{continue}
       const candidate:Media={site:'bili',kind:'mp4',url,size:media.size||undefined,portrait:d.dimension?.height>d.dimension?.width}
-      if(!download)Object.assign(candidate,biliLevels(play,targets[n],cid,expected))
+      if(!download){
+        Object.assign(candidate,biliLevels(play,targets[n],cid,expected))
+        // An MP4 menu cannot tell us whether a separate 1080P pair exists.
+        if(high&&quality!=='high'&&expected>0&&!candidate.variants!.some(v=>v.key==='high')){
+          candidate.variants!.unshift({key:'high',cid,duration:expected})
+          candidate.fixedQuality=false
+        }
+      }
       if(!prepare)return candidate
       try{
         const final=await prepare(ep.id,candidate)
@@ -296,7 +311,7 @@ async function cctv(ep:Episode, download:boolean, read:ReadPage,quality?:Quality
   if(!list.parts?.length)throw Error('播放列表暂不支持下载')
   return {kind:'hls',url,site:'cctv',segments:list.parts,rendition}
 }
-export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, streaming?:Quality, prepare?:Prepare):Promise<Media>{
+export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, streaming?:Quality, prepare?:Prepare, high?:HighSource):Promise<Media>{
   const c=s.channel
   if(c.pending)throw Error(c.pending)
   if(c.owner&&c.owner!==s.episode.owner||s.episode.profile&&c.profile!==s.episode.profile)
@@ -304,7 +319,7 @@ export async function resolveMedia(s:Selection, download:boolean, read:ReadPage,
   // The transfer queue always resolves the highest supported source, including on resume.
   const quality=download||!isQuality(streaming)?'high':streaming
   switch(c.source||c.site) {
-    case 'bili': return bili(s.episode,download,read,quality,prepare)
+    case 'bili': return bili(s.episode,download,read,quality,prepare,high)
     case 'douyin': return douyin(c,s.episode,download,read,quality,prepare)
     case 'cctv': return cctv(s.episode,download,read,isQuality(streaming)?quality:undefined)
     default: throw Error('此栏目暂未接入')

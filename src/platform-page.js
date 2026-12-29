@@ -23,8 +23,21 @@ export function inspect({site,video,page,action,position}) {
   const visibleText=document.body?.innerText||''
   if(!video){
     const status=(document.title+' '+visibleText).replace(/\s+/g,'')
-    if(!bili&&/(?:访问|登录|请求|操作|获取(?:二维码|验证码)?)(?:过于|过|太|较)?频繁|请勿频繁(?:访问|登录|请求|操作)|(?:登录|请求|访问)次数(?:已达上限|过多)/.test(status))
-      return {state:'rateLimited'}
+    if(!bili){
+      // A QR error can coexist with a working SMS/password pane. Don't close
+      // that pane, or mistake a post containing the same phrase for a toast.
+      const busy=/(?:访问|登录|请求|操作|获取(?:二维码|验证码)?)(?:过于|过|太|较)?频繁|请勿频繁(?:访问|登录|请求|操作)|(?:登录|请求|访问)次数(?:已达上限|过多)/
+      if(busy.test(status)){
+        // On narrow screens the other tab may be just outside the viewport
+        // but still reachable by scrolling. Ignore hidden templates.
+        const alternatives=[...document.querySelectorAll('button,[role=tab],a,span,div,p,h2,h3,li')].some(el=>
+          el.childElementCount<3&&/^(验证码登录|密码登录|短信登录)$/.test(label(el))&&el.getClientRects().length>0&&
+          el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden')
+        const notice=find('aside,[role=alert],[role=status],[class*="toast"],[class*="Toast"],[class*="message"],[class*="Message"]',
+          el=>label(el).length<160&&busy.test(label(el)))
+        if(alternatives||notice||status.length<170&&!document.querySelector('video'))return {state:'rateLimited',alternatives}
+      }
+    }
     if(/二维码(?:已|已经)?(?:失效|过期|超时)|扫码(?:已)?超时/.test(status))return {state:'qrExpired'}
   }
   const frameText=video?visibleText.slice(0,1800):visibleText
@@ -34,11 +47,14 @@ export function inspect({site,video,page,action,position}) {
     if(scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText))return {state:'scan'}
     if(!bili){
       if(/验证码登录|密码登录|登录即代表/.test(frameText))return {state:'form'}
-      const loginControl=el=>!el.closest('form,a,[role="dialog"],[aria-disabled="true"],[disabled]')&&label(el)==='登录'
+      const loginControl=el=>{
+        const b=el.getBoundingClientRect()
+        return b.top<115&&b.top>=0&&b.width<160&&b.height<=65&&label(el)==='登录'&&
+          !el.closest('form,a,[role="dialog"],[aria-disabled="true"],[disabled],[type="submit"],[form]')
+      }
       const button=find('button,[role="button"]',loginControl)||find('div,span',el=>{
         // The desktop site may render the header control as nested divs.
-        const b=el.getBoundingClientRect()
-        return b.top<115&&b.top>=0&&b.width<150&&b.height<=65&&el.childElementCount<3&&loginControl(el)
+        return el.childElementCount<3&&loginControl(el)
       })
       if(!button)return {state:'loading'}
       // Only display the site's login dialog. Never submit a login form.

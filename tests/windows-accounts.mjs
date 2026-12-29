@@ -34,7 +34,7 @@ try{
     // All https responses are local fixtures in the dedicated test process.
     for(const site of [b,d])site.protocol.handle('https',request=>{
       const u=new URL(request.url)
-      if(u.host==='www.douyin.com'&&u.pathname==='/user/self'&&globalThis.dyResponse){
+      if(u.host==='www.douyin.com'&&u.pathname==='/'&&globalThis.dyResponse){
         globalThis.loginLoads++
         const html=globalThis.rejectRoute?'<script>history.pushState({},"","/not-a-login-route")</script>':
           globalThis.dyResponse===429?'Too Many Requests':
@@ -50,7 +50,7 @@ try{
   await key('settings').click()
   for(const site of ['bili','douyin']){
     await key('login-'+site).click()
-    await page.locator('.portal-copy small').filter({hasText:'在手机上确认'}).waitFor()
+    await page.locator('.portal-copy small').filter({hasText:'扫码'}).waitFor()
     assert.ok(await application.evaluate(async({BrowserWindow,session},site)=>{
       const wc=BrowserWindow.getAllWindows()[0].contentView.children[0].webContents
       return wc.session===session.fromPartition('persist:zhiyu-'+site)&&
@@ -69,7 +69,8 @@ try{
   const play='https://api.bilibili.com/x/player/playurl?bvid=BV1ZpkfzDEwo&cid=888&qn=80&fnval=1&platform=html5'
   assert.ok(JSON.parse(await call('accountText',{url})).data.fixture)
   assert.equal(JSON.parse(await call('accountText',{url:play})).data.quality,80)
-  for(const invalid of [url+'&extra=1','https://api.bilibili.com/x/web-interface/nav','https://invalid.invalid/'])await assert.rejects(()=>call('accountText',{url:invalid}))
+  assert.equal(JSON.parse(await call('accountText',{url:play.replace('1&platform=html5','16&platform=pc')})).data.quality,80)
+  for(const invalid of [play.replace('1&platform=html5','16&platform=html5'),url+'&extra=1','https://api.bilibili.com/x/web-interface/nav','https://invalid.invalid/'])await assert.rejects(()=>call('accountText',{url:invalid}))
   assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('isolated-test-marker')),false)
   await page.reload()
   await key('settings').click()
@@ -108,13 +109,19 @@ try{
   await call('closeProfile')
   await application.evaluate(()=>{globalThis.dyResponse=200})
   await key('login-douyin').click()
-  await page.locator('.login-pause').waitFor()
-  assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),0)
-  await key('login-douyin').evaluate(el=>el.click())
+  await page.locator('.portal-copy small').filter({hasText:'暂勿刷新'}).waitFor()
+  assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),1)
+  await key('portal-reload').evaluate(el=>el.click())
   await page.waitForTimeout(1650)
   assert.equal(await application.evaluate(()=>globalThis.loginLoads),2)
   assert.equal(await call('accountState',{site:'douyin'}),'guest')
+  assert.equal(await page.locator('.official').count(),1)
+  await application.evaluate(async({session})=>session.fromPartition('persist:zhiyu-douyin').cookies.set({
+    url:'https://www.douyin.com/',name:'sessionid_ss',value:'isolated-test-marker',secure:true,httpOnly:true
+  }))
+  await key('logout-douyin').waitFor()
   assert.equal(await page.locator('.official').count(),0)
+  assert.equal(await application.evaluate(()=>globalThis.loginLoads),2)
   console.log('PASS Douyin refused route, resize, HTTP 429 and expired QR + rate warning without retry')
   assert.deepEqual(issues,[])
   console.log('PASS Electron '+await application.evaluate(({app})=>app.getVersion())+' sandboxed providers, synthetic account flags, metadata, playback request, reload, isolated logout')

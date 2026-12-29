@@ -3,7 +3,8 @@ import { createReadStream, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
+import { biliHeader, guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
+import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
 import {accountState,accountText,signOut} from './accounts.ts'
 import {openPlatform,platformAction,openProfile,readProfile,closeProfile} from './profile.ts'
@@ -39,9 +40,12 @@ function begin(request:PlayerRequest){
   if(playing?.id===id)playing.controller.abort()
   else closePlayer()
   playing={token:randomUUID(),id,media,files:new Map(),controller:new AbortController()}
-  const key=kind==='hls'?'index.m3u8':'main.mp4'
-  if(media)playing.files.set(key,media.url)
-  return {src:ORIGIN+'/watch/'+playing.token+'/'+key,kind}
+  const key=kind==='mp4'?'main.mp4':'index.m3u8'
+  if(media?.kind==='dash'){
+    playing.files.set('v.mp4',media.url)
+    playing.files.set('a.mp4',media.audioUrl!)
+  }else if(media)playing.files.set(key,media.url)
+  return {src:ORIGIN+'/watch/'+playing.token+'/'+key,kind:kind==='dash'?'hls':kind}
 }
 const vod=(text:string)=>new Response(text,{headers:{'Content-Type':'application/vnd.apple.mpegurl','Cache-Control':'no-store'}})
 const notFound=()=>new Response(null,{status:404})
@@ -50,8 +54,14 @@ async function serveMedia(request:Request,token:string,key:string){
   if(!s||s.token!==token)return notFound()
   const input=request.headers.get('range')
   if(input&&!/^bytes=\d*-\d*$/.test(input))return new Response(null,{status:416})
+  const localFile=s.media?undefined:library.local(s.id)
+  const dash=s.media?.dash||localFile?.j.dash
+  if(dash&&key.endsWith('.m3u8')){
+    const text=playlist(dash,key)
+    return text?vod(text):notFound()
+  }
   if(!s.media) {
-    const {j,file}=library.local(s.id)
+    const {j,file}=localFile!
     if(j.kind==='hls'&&key==='index.m3u8'){
       return vod(['#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:'+Math.ceil(Math.max(...j.times)),'#EXT-X-PLAYLIST-TYPE:VOD',
         ...j.times.flatMap((t,i)=>['#EXTINF:'+t+',',i+'.ts']),'#EXT-X-ENDLIST',''].join('\n'))
@@ -62,18 +72,29 @@ async function serveMedia(request:Request,token:string,key:string){
       if(!j.sizes[n])return notFound()
       base=j.sizes.slice(0,n).reduce((a,b)=>a+b,0)
       length=j.sizes[n]
+    }else if(dash){
+      if(key!=='v.mp4'&&key!=='a.mp4')return notFound()
+      if(key==='a.mp4')base=dash.video.bytes
+      length=key==='a.mp4'?dash.audio.bytes:dash.video.bytes
     }else if(key!=='main.mp4')return notFound()
     const range=rangeOf(input,length)
     if(!range)return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+length}})
     const {start,end}=range
-    const headers=new Headers({'Content-Type':j.kind==='hls'?'video/mp2t':'video/mp4','Content-Length':String(end-start+1),'Accept-Ranges':'bytes','Cache-Control':'no-store'})
+    const headers=new Headers({'Content-Type':j.kind==='hls'?'video/mp2t':key==='a.mp4'?'audio/mp4':'video/mp4','Content-Length':String(end-start+1),'Accept-Ranges':'bytes','Cache-Control':'no-store'})
     if(input)headers.set('Content-Range','bytes '+start+'-'+end+'/'+length)
     const local=createReadStream(file,{start:base+start,end:base+end})
     return new Response(Readable.toWeb(local) as ReadableStream,{status:input?206:200,headers})
   }
   const link=s.files.get(key)
   if(!link)return notFound()
+  const bytes=dash&&(key==='a.mp4'?dash.audio.bytes:dash.video.bytes)
+  const slice=bytes&&input?rangeOf(input,bytes):null
+  if(bytes&&!slice)return new Response(null,{status:416})
   const {res,url}=await remote(link,s.media.site,input||undefined,s.controller.signal)
+  if(slice&&(res.statusCode!==206||res.headers['content-range']!=='bytes '+slice.start+'-'+slice.end+'/'+bytes)){
+    res.destroy()
+    return new Response(null,{status:502})
+  }
   if(key.endsWith('.m3u8')){
     const data=await readText(res)
     if(!data.trim().startsWith('#EXTM3U')||/#EXT-X-(KEY|MAP|SESSION-KEY|MEDIA):/.test(data))return notFound()
@@ -87,7 +108,7 @@ async function serveMedia(request:Request,token:string,key:string){
     }).join('\n')
     return vod(text)
   }
-  const headers=new Headers({'Content-Type':key.endsWith('.ts')?'video/mp2t':'video/mp4','Cache-Control':'no-store'})
+  const headers=new Headers({'Content-Type':key.endsWith('.ts')?'video/mp2t':key==='a.mp4'?'audio/mp4':'video/mp4','Cache-Control':'no-store'})
   for(const k of ['content-length','accept-ranges','content-range'])if(res.headers[k])headers.set(k,String(res.headers[k]))
   request.signal.addEventListener('abort',()=>res.destroy(),{once:true})
   return new Response(Readable.toWeb(res) as ReadableStream,{status:res.statusCode,headers})
@@ -150,6 +171,7 @@ app.whenReady().then(()=>{
         case 'storage': return library.info()
         case 'text': return await metadata(p.url)
         case 'expand': return await metadata(p.url,true)
+        case 'biliHeader': return await biliHeader(p.id,p.url,p.end)
         case 'sample': return await sample(p.id,p.url)
         case 'prepare': return await prepare(p.id,p.media)
         case 'play': return begin(p)

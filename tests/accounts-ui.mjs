@@ -16,14 +16,20 @@ async function mock(page){
       const {site,video,action,url,media}=JSON.parse(json)
       const reply=data=>setTimeout(()=>window.zhiyuResult(id,true,data),10)
       s.requests.push(op)
-      if(op==='accountState')return reply(s[site])
+      if(op==='accountState'){
+        if(s.holdCheck&&site==='douyin'){
+          s.resumeCheck=()=>{s.holdCheck=false;reply(s[site])}
+          return
+        }
+        return reply(s[site])
+      }
       if(op==='openPlatform'){s.platform=site;s.item=video;return reply()}
       if(op==='closeProfile'){s.platform=null;return reply()}
       if(op==='signOut'){s[site]='guest';return reply()}
       if(op==='platformAction'){
         if(action==='login')s.loginActions=(s.loginActions||0)+1
         if(action==='toggle')s.paused=!s.paused
-        if(!s.item&&s.loginMessage)return reply({state:s.loginMessage})
+        if(!s.item&&s.loginMessage)return reply({state:s.loginMessage,alternatives:s.alternatives})
         return reply(s.item?{state:'watch',width:1280,height:720,duration:240,position:18,paused:s.paused,quality:'locked'}:{state:'scan'})
       }
       if(op==='text'||op==='accountText'){
@@ -60,7 +66,7 @@ async function exercise(browser,issues,mode,w,h){
   const click=k=>key(k).click()
   const closed=()=>page.locator('[role=dialog]').waitFor({state:'detached'})
   const connected=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zhiyu-sites-1')))
-  const capture=id=>process.env.ZHIYU_PREVIEWS==='1'?shot(page,'qa-034/'+id+'-'+mode+'-'+w):Promise.resolve()
+  const capture=id=>process.env.ZHIYU_PREVIEWS==='1'?shot(page,'qa-035/'+id+'-'+mode+'-'+w):Promise.resolve()
   const view=async c=>{await click('nav-explore');await click('grid-'+c)}
   page.setDefaultTimeout(9000)
   try{
@@ -227,7 +233,10 @@ async function controls(browser){
     assert.equal(await page.evaluate(()=>window.opened&&!window.hovered),true)
     const dy={site:'douyin',action:'login'}
     await simulated('https://www.douyin.com/user/self','<h2>扫码登录</h2><div class="qrcode" style="width:150px;height:150px">二维码失效<br>点击刷新</div><p>验证码登录</p><p>'+('示例'.repeat(1150))+'</p><aside>访问太频繁，请稍后再试</aside>')
-    assert.equal((await page.evaluate(inspect,dy)).state,'rateLimited')
+    assert.deepEqual(await page.evaluate(inspect,dy),{state:'rateLimited',alternatives:true})
+    await page.locator('p').first().evaluate(el=>{el.style.cssText='position:absolute;left:150vw;top:8px'})
+    assert.deepEqual(await page.evaluate(inspect,dy),{state:'rateLimited',alternatives:true})
+    await page.locator('p').first().evaluate(el=>el.removeAttribute('style'))
     await page.locator('aside').evaluate(el=>el.remove())
     assert.equal((await page.evaluate(inspect,dy)).state,'qrExpired')
     await page.locator('.qrcode').evaluate(el=>el.innerText='二维码已过期')
@@ -236,12 +245,15 @@ async function controls(browser){
     assert.equal((await page.evaluate(inspect,dy)).state,'scan')
     await page.locator('h2,.qrcode').evaluateAll(els=>els.forEach(el=>el.remove()))
     assert.equal((await page.evaluate(inspect,dy)).state,'form')
-    await simulated('https://www.douyin.com/', '<canvas></canvas><form><button onclick="window.bad=true">登录</button></form><button onclick="window.good=true">登录</button>')
+    await simulated('https://www.douyin.com/', '<canvas style="height:30px"></canvas><form><button onclick="window.bad=true">登录</button></form><button onclick="window.good=true">登录</button>')
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'login')
     assert.ok(await page.evaluate(()=>window.good&&!window.bad))
     await page.evaluate(()=>{document.title='安全验证';window.good=false})
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'verify')
     assert.equal(await page.evaluate(()=>window.good),false)
+    await simulated('https://www.douyin.com/', '<video></video><article>登录次数过多</article><button type="submit" onclick="window.bad=true">登录</button>')
+    assert.equal((await page.evaluate(inspect,dy)).state,'loading')
+    assert.equal(await page.evaluate(()=>window.bad),undefined)
     const post='7532731746203274536'
     await simulated('https://www.douyin.com/video/'+post,'<p>发布时间：2025-07-30 15:26</p><video></video>')
     const f=await page.evaluate(inspect,{site:'douyin',video:post,action:'inspect'})
@@ -259,10 +271,26 @@ async function loginProtection(browser,issues,mode,w,h){
   try{
     await mock(page)
     await signal('login')
+    // Hold the very first automatic check, then confirm manually mid-flight.
+    // The click must produce feedback without starting a second request.
+    await page.evaluate(()=>{window.checks.holdCheck=true})
     await key('settings').click()
     await key('login-douyin').click()
-    await page.waitForFunction(()=>window.checks.loginActions===1)
+    await key('portal-login').waitFor()
+    assert.equal(await key('portal-reload').getAttribute('aria-disabled'),'true')
+    assert.equal(await key('portal-login').getAttribute('aria-disabled'),'false')
+    await key('portal-reload').evaluate(el=>el.click())
+    assert.equal(await page.evaluate(()=>window.checks.requests.includes('closeProfile')),false)
+    await page.waitForTimeout(2800)
+    assert.equal(await page.evaluate(()=>window.checks.loginActions),undefined)
+    await key('portal-login').click()
+    await page.waitForFunction(()=>window.checks.loginActions===1&&!!window.checks.resumeCheck)
+    const checks=()=>page.evaluate(()=>window.checks.requests.filter(x=>x==='accountState').length)
+    const before=await checks()
+    assert.ok(before>0)
     await key('portal-done').click()
+    assert.equal(await checks(),before)
+    await page.evaluate(()=>window.checks.resumeCheck())
     await prompt('尚未确认登录')
     await page.evaluate(()=>{for(const k of ['portal-reload','portal-login','portal-done'])document.querySelector('[data-key="'+k+'"]').click()})
     await page.waitForTimeout(1620)
@@ -292,7 +320,7 @@ async function loginProtection(browser,issues,mode,w,h){
     await page.mouse.move(1,1)
     await page.waitForTimeout(240)
     assert.ok(await page.locator('.login-pause').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
-    if(process.env.ZHIYU_PREVIEWS==='1')await shot(page,'qa-034/limited-'+mode+'-'+w)
+    if(process.env.ZHIYU_PREVIEWS==='1')await shot(page,'qa-035/limited-'+mode+'-'+w)
     assert.ok(await page.locator('.account-setting').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     await page.reload()
     await mock(page)
@@ -311,7 +339,19 @@ async function loginProtection(browser,issues,mode,w,h){
     await prompt('扫码')
     await page.waitForFunction(()=>window.checks.platform==='douyin')
     assert.equal(await page.evaluate(()=>window.checks.loginActions),undefined)
-    console.log('PASS',mode,w,'one login, expired QR, manual reload, form, challenge, rate limit, restart, manual recovery')
+    await page.evaluate(()=>{window.checks.alternatives=true})
+    await signal('rateLimited')
+    await prompt('暂勿刷新')
+    await signal('qrExpired')
+    await page.waitForTimeout(1000)
+    await key('portal-reload').evaluate(el=>el.click())
+    assert.equal(await page.evaluate(()=>window.checks.platform),'douyin')
+    assert.equal(await page.evaluate(()=>window.checks.requests.filter(x=>x==='openPlatform').length),2)
+    await page.evaluate(()=>{window.checks.douyin='local'})
+    await key('portal-done').evaluate(el=>el.click())
+    await key('logout-douyin').waitFor()
+    assert.equal(await page.evaluate(()=>localStorage.getItem('zhiyu-douyin-login-pause')),null)
+    console.log('PASS',mode,w,'explicit login only, expired QR, manual reload, challenge, rate limit, restart, alternative login')
   }finally{await page.close()}
 }
 export async function accountChecks(browser,issues){
