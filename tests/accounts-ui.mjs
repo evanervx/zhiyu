@@ -246,9 +246,23 @@ async function controls(browser){
     await page.locator('.qrcode').evaluate(el=>el.innerText='二维码已过期')
     assert.equal((await page.evaluate(inspect,dy)).state,'qrExpired')
     await page.locator('.qrcode').evaluate(el=>el.innerText='')
+    assert.equal((await page.evaluate(inspect,dy)).state,'form','A QR placeholder is not scannable')
+    assert.equal((await page.evaluate(inspect,{...dy,action:'smsTab'})).selected,false,'Static headings are not controls')
+    await page.locator('.qrcode').evaluate(el=>el.innerHTML='<canvas width="148" height="148"></canvas>')
     assert.equal((await page.evaluate(inspect,dy)).state,'scan')
+    for(const [notice,state]of [
+      ['扫码成功，请在手机上确认登录','confirm'],['登录成功，正在跳转','receiving'],
+      ['已取消登录','cancelled'],['为保证账号安全，请使用手机验证码登录','smsRequired'],
+      ['二维码失效','qrExpired'],['访问太频繁，请稍后再试','rateLimited']
+    ]){
+      await page.locator('.qrcode').evaluate((el,text)=>el.innerHTML='<canvas width="148" height="148"></canvas>'+text,notice)
+      assert.equal((await page.evaluate(inspect,dy)).state,state)
+    }
+    console.log('PASS empty QR, visible graphic, confirmation, cancellation, SMS requirement and stale overlays')
     await page.locator('h2,.qrcode').evaluateAll(els=>els.forEach(el=>el.remove()))
     assert.equal((await page.evaluate(inspect,dy)).state,'form')
+    await simulated('https://www.douyin.com/', '<h2>扫码登录</h2><div class="qrcode" style="width:156px;height:156px"></div>')
+    assert.equal((await page.evaluate(inspect,dy)).state,'loading')
     await simulated('https://www.douyin.com/', '<canvas style="height:30px"></canvas><form><button onclick="window.bad=true">登录</button></form><button onclick="window.good=true">登录</button>')
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'login')
     assert.ok(await page.evaluate(()=>window.good&&!window.bad))
@@ -261,8 +275,8 @@ async function controls(browser){
     await simulated('https://www.douyin.com/login',`
       <h2>扫码登录</h2>
       <form onsubmit="window.sent=true;return false"><button>密码登录</button></form>
-      <div role="tablist"><button type="button" role="tab" onclick="window.method='otp'">验证码登录</button>
-      <div><span role="tab" onclick="window.method='pass'">密码登录</span></div></div>
+      <div role="tablist"><button type="button" role="tab" onclick="this.setAttribute('aria-selected','true');window.method='otp'">验证码登录</button>
+      <div><span role="tab" onclick="this.setAttribute('aria-selected','true');window.method='pass'">密码登录</span></div></div>
       <aside>访问太频繁，请稍后再试</aside><p>二维码失效</p>
       <button onclick="window.sent=true">获取验证码</button>
       <button onclick="window.reloads=true">点击刷新</button>`)
@@ -329,9 +343,20 @@ async function loginProtection(browser,issues,mode,w,h){
     await page.waitForTimeout(1620)
     assert.equal(await page.evaluate(()=>window.checks.loginActions),1)
     assert.equal(await page.evaluate(()=>window.checks.requests.includes('closeProfile')),false)
+    await signal('confirm')
+    await prompt('手机上确认')
+    await time(11000)
+    await signal('receiving')
+    await prompt('等待电脑')
+    assert.equal(await key('portal-reload').getAttribute('aria-disabled'),'true')
+    await key('portal-reload').evaluate(el=>el.click())
+    assert.equal(await page.evaluate(()=>window.checks.requests.includes('closeProfile')),false)
+    await signal('cancelled')
+    await prompt('已取消登录')
+    await signal('smsRequired')
+    await prompt('要求使用手机验证码')
     await signal('qrExpired')
     await prompt('二维码已失效')
-    await time(11000)
     await page.waitForFunction(()=>document.querySelector('[data-key="portal-reload"]').getAttribute('aria-disabled')==='false')
     assert.equal(await page.evaluate(()=>window.checks.loginActions),1)
     await key('portal-reload').click()
@@ -382,7 +407,18 @@ async function loginProtection(browser,issues,mode,w,h){
     await prompt('填写手机号和验证码')
     assert.deepEqual(await page.evaluate(()=>window.checks.tabActions),['passwordTab','smsTab'])
     assert.equal(await page.evaluate(()=>window.checks.requests.filter(x=>x==='openPlatform').length),noReload)
-    assert.ok(await page.locator('.portal-bar').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().bottom<innerHeight*.65))
+    assert.ok(await page.locator('.portal-bar').evaluate((el,separate)=>{
+      const box=el.getBoundingClientRect()
+      if(el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)return false
+      // Embedded controls must leave room for the site below. The separate
+      // desktop window leaves a centered card with every action in bounds.
+      if(!separate)return box.bottom<innerHeight*.65
+      return box.height<innerHeight*.65&&Math.abs(box.top+box.bottom-innerHeight)<2&&
+        [...el.querySelectorAll('button')].every(b=>{
+          const r=b.getBoundingClientRect()
+          return r.width>0&&r.height>0&&r.left>=box.left&&r.right<=box.right&&r.top>=box.top&&r.bottom<=box.bottom
+        })
+    },mode==='windows'))
     await page.evaluate(()=>{window.checks.alternatives=true;window.checks.qrLimited=false})
     await signal('rateLimited')
     await prompt('暂勿刷新')

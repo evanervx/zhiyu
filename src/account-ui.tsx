@@ -48,8 +48,10 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     if(site==='bili')setBiliSession(active(state))
     change(old=>({...old,[site]:state}))
   },[])
+  const current=useRef(linked)
   function save(site:AccountSite,enabled:boolean){
-    const next={...linked,[site]:enabled}
+    const next={...current.current,[site]:enabled}
+    current.current=next
     set(next)
     try{localStorage.setItem(prefs,JSON.stringify(next))}catch{note('本机空间不足，无法保存账号偏好')}
   }
@@ -105,7 +107,18 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     save(site,true);apply(site,state)
     note(labels[site]+'已连接')
   }
-  return {states,linked,connect,logout,pending,check,pauseUntil,limitDouyin}
+  // A window may close just after the browser commits the login, between
+  // two UI checks. Reconcile locally, also before issuing a new QR next time.
+  async function recoverDouyin(){
+    const seq=++token.current.douyin
+    try{
+      const state=await call('accountState',{site:'douyin'})
+      if(seq!==token.current.douyin)return true
+      if(active(state)){connect('douyin',state);return true}
+    }catch{}
+    return seq!==token.current.douyin
+  }
+  return {states,linked,connect,logout,pending,check,pauseUntil,limitDouyin,recoverDouyin}
 }
 export function usePauseSeconds(until:number){
   const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000))

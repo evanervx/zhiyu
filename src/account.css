@@ -62,3 +62,16 @@
   :root:not([data-device=tv]) .portal-bar.with-methods .portal-buttons .compact{padding:0 .37rem}
   .portal-bar.with-methods .portal-buttons{justify-content:space-between}
 }
+
+/* The first-party page lives in its own Windows child. Keep the launcher
+   usable if that window was minimized or moved behind the main one. */
+.official.login-companion{display:grid;place-items:center;background:#03070dcc;backdrop-filter:blur(10px)}
+.login-companion .portal-bar{position:relative;flex-direction:column;align-items:stretch;width:min(34rem,90vw);max-height:90vh;overflow:auto;flex-wrap:nowrap;padding:1.65rem;gap:1.25rem;border:1px solid #ffffff18;border-radius:1.35rem;box-shadow:0 20px 76px #0007;background:#182331}
+.login-companion .portal-text{align-items:flex-start;gap:1rem;padding-right:2.1rem}
+.login-companion .login-close{position:absolute;top:1rem;right:1rem;color:#c7d5e5}
+.login-companion .portal-text .site-mark{display:grid;width:3.1rem;height:3.1rem;font-size:1.45rem}
+.login-companion .portal-copy b{font-size:1.17rem;font-weight:650}
+.login-companion .portal-copy small{margin-top:.42rem;font-size:.92rem;color:#c3d0df;line-height:1.65}
+.login-companion .portal-bar .portal-buttons{flex-wrap:wrap;justify-content:center;gap:.55rem;border-top:1px solid #ffffff12;padding-top:1rem}
+.login-companion .portal-buttons .compact{font-size:.87rem;height:2.4rem;padding:0 .85rem}
+.login-companion [aria-disabled=true]{cursor:default}

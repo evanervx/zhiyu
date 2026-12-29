@@ -19,6 +19,7 @@ try{
   page=await application.firstWindow()
   await application.evaluate(({BrowserWindow})=>{
     const w=BrowserWindow.getAllWindows()[0]
+    globalThis.zhiyuMain=w
     w.setSkipTaskbar(true);w.setOpacity(0);w.webContents.setBackgroundThrottling(false);w.showInactive()
   })
   page.setDefaultTimeout(25000)
@@ -34,6 +35,10 @@ try{
     // All https responses are local fixtures in the dedicated test process.
     for(const site of [b,d])site.protocol.handle('https',request=>{
       const u=new URL(request.url)
+      if(u.host==='www.douyin.com'&&u.pathname==='/passport/check_qrcode/'){
+        globalThis.checkCalls++
+        return new Response('check limited',{status:429})
+      }
       if(u.host==='www.douyin.com'&&u.pathname==='/passport/get_qrcode/'){
         globalThis.qrCalls++
         return new Response('rate limited',{status:429})
@@ -42,9 +47,14 @@ try{
         globalThis.loginLoads++
         const html=globalThis.rejectRoute?'<script>history.pushState({},"","/not-a-login-route")</script>':
           globalThis.dyResponse===429?'Too Many Requests':
+          globalThis.dyResponse==='confirm'?'<h2>扫码登录</h2><p>扫码成功，请在手机上确认登录</p>':
+          globalThis.dyResponse==='short'?'<h2>扫码登录</h2><p>验证码登录</p><aside>访问太频繁，请稍后再试</aside>'+
+            '<script>setTimeout(()=>document.querySelector("aside").remove(),160)</script>':
+          globalThis.dyResponse==='check'?'<h2>扫码登录</h2><p>二维码已失效</p><p>验证码登录</p>'+
+            '<script>fetch("/passport/check_qrcode/")</script>':
           globalThis.dyResponse==='qr'?'<h2>扫码登录</h2><p>二维码失效</p>'+
-            '<button role="tab" onclick="window.method=1">验证码登录</button>'+
-            '<button role="tab" onclick="window.method=2">密码登录</button>'+
+            '<button role="tab" onclick="this.ariaSelected=\'true\';window.method=1">验证码登录</button>'+
+            '<button role="tab" onclick="this.ariaSelected=\'true\';window.method=2">密码登录</button>'+
             '<form><button onclick="window.sent=true">发送验证码</button></form>'+
             '<script>fetch("/passport/get_qrcode/")</script>':
           '<h2>扫码登录</h2><div class="qrcode" style="width:152px;height:152px">二维码失效<br>点击刷新</div><p>验证码登录</p><div>访问太频繁，请稍后再试</div>'
@@ -58,15 +68,18 @@ try{
         }
         return Response.json({code:0,data:{quality:80}})
       }
-      return new Response('<!doctype html><meta charset="UTF-8"><p>扫码登录</p><div class="login-scan__qrcode" style="width:150px;height:150px"></div>',{headers:{'Content-Type':'text/html'}})
+      return new Response('<!doctype html><meta charset="UTF-8"><p>扫码登录</p><div class="login-scan__qrcode" style="width:150px;height:150px"><canvas width="150" height="150"></canvas></div>',{headers:{'Content-Type':'text/html'}})
     })
   })
   await key('settings').click()
   for(const site of ['bili','douyin']){
     await key('login-'+site).click()
     await page.locator('.portal-copy small').filter({hasText:'扫码'}).waitFor()
-    assert.ok(await application.evaluate(async({BrowserWindow,session},site)=>{
-      const wc=BrowserWindow.getAllWindows()[0].contentView.children[0].webContents
+    assert.ok(await application.evaluate(async({session},site)=>{
+      const w=globalThis.zhiyuMain
+      const douyin=site==='douyin'
+      if(w.getChildWindows().length!==(douyin?1:0)||w.contentView.children.length!==(douyin?0:1))return false
+      const wc=(douyin?w.getChildWindows()[0]:w.contentView.children[0]).webContents
       return wc.session===session.fromPartition('persist:zhiyu-'+site)&&
         await wc.executeJavaScript('!window.ZhiyuDesktop&&!window.ZhiyuAndroid&&!window.require')
     },site))
@@ -77,7 +90,7 @@ try{
     },site)
     await key('logout-'+site).waitFor()
     assert.equal(await call('accountState',{site,verify:true}),site==='bili'?'verified':'local')
-    assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),0)
+    assert.equal(await application.evaluate(()=>globalThis.zhiyuMain.contentView.children.length+globalThis.zhiyuMain.getChildWindows().length),0)
   }
   const url='https://api.bilibili.com/x/web-interface/view?bvid=BV1ZpkfzDEwo'
   const play='https://api.bilibili.com/x/player/playurl?bvid=BV1ZpkfzDEwo&cid=888&qn=80&fnval=1&platform=html5'
@@ -134,8 +147,8 @@ try{
   assert.deepEqual((await interact('inspect')).tabs,{sms:true,password:true})
   await call('platformAction',{site:'douyin',action:'resize',top:.24})
   assert.equal((await interact('passwordTab')).selected,true)
-  assert.deepEqual(await application.evaluate(async({BrowserWindow})=>{
-    const wc=BrowserWindow.getAllWindows()[0].contentView.children[0].webContents
+  assert.deepEqual(await application.evaluate(async()=>{
+    const wc=globalThis.zhiyuMain.getChildWindows()[0].webContents
     return wc.executeJavaScript('[window.method,!!window.sent]')
   }),[2,false])
   assert.equal((await interact('smsTab')).selected,true)
@@ -146,7 +159,7 @@ try{
   await application.evaluate(()=>{globalThis.dyResponse=200})
   await key('login-douyin').click()
   await page.locator('.portal-copy small').filter({hasText:'暂勿刷新'}).waitFor()
-  assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),1)
+  assert.equal(await application.evaluate(()=>globalThis.zhiyuMain.getChildWindows().length),1)
   await key('portal-reload').evaluate(el=>el.click())
   await page.waitForTimeout(1650)
   assert.equal(await application.evaluate(()=>globalThis.loginLoads),3)
@@ -159,6 +172,92 @@ try{
   assert.equal(await page.locator('.official').count(),0)
   assert.equal(await application.evaluate(()=>globalThis.loginLoads),3)
   console.log('PASS Douyin refused route, resize, HTTP 429 and expired QR + rate warning without retry')
+  async function logoutDouyin(){
+    await key('logout-douyin').click()
+    await key('ok').click()
+    await key('login-douyin').waitFor()
+    assert.equal(await call('accountState',{site:'douyin'}),'guest')
+  }
+  const loads=()=>application.evaluate(()=>globalThis.loginLoads)
+  const children=()=>application.evaluate(()=>globalThis.zhiyuMain.getChildWindows().length)
+  const setResponse=mode=>application.evaluate((_,mode)=>{globalThis.dyResponse=mode},mode)
+  const popupTitle=()=>application.evaluate(()=>globalThis.zhiyuMain.getChildWindows()[0]?.getTitle()||'')
+  async function confirmThenClose(closeNative){
+    const before=await loads()
+    await setResponse('confirm')
+    await key('login-douyin').click()
+    await page.locator('.portal-copy small').filter({hasText:'手机上确认'}).waitFor()
+    assert.equal(await children(),1)
+    assert.match(await popupTitle(),/手机上确认/)
+    assert.equal(await key('portal-reload').getAttribute('aria-disabled'),'true')
+    await key('portal-show').click()
+    await call('openPlatform',{site:'douyin',top:.12})
+    await application.evaluate(()=>{
+      const w=globalThis.zhiyuMain.getChildWindows()[0]
+      w.setSize(820,540)
+      w.setSize(1024,680)
+    })
+    assert.equal(await children(),1)
+    assert.equal(await loads(),before+1)
+    // Emulate a committed confirmation just before the window is dismissed.
+    // No real account or platform request is involved.
+    await application.evaluate(async({session},native)=>{
+      await session.fromPartition('persist:zhiyu-douyin').cookies.set({
+        url:'https://www.douyin.com/',name:'sessionid_ss',value:'isolated-test-marker',secure:true,httpOnly:true
+      })
+      if(native)globalThis.zhiyuMain.getChildWindows()[0].close()
+    },closeNative)
+    if(!closeNative)await key('portal-back').click()
+    await key('logout-douyin').waitFor()
+    assert.equal(await children(),0)
+    assert.equal(await loads(),before+1)
+    await page.reload()
+    await key('settings').click()
+    await key('logout-douyin').waitFor()
+    assert.equal(await call('accountState',{site:'douyin'}),'local')
+    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('isolated-test-marker')),false)
+  }
+  await logoutDouyin()
+  await confirmThenClose(true)
+  await logoutDouyin()
+  await confirmThenClose(false)
+  await logoutDouyin()
+  console.log('PASS child X and parent Back after confirmation, resize, refocus, one window, state after reload')
+  await setResponse('short')
+  await call('openPlatform',{site:'douyin',top:.12})
+  await expectState('form')
+  const short=await interact('inspect')
+  assert.equal(short.qrLimited,true,'short-lived official warning must survive its removal')
+  await call('closeProfile')
+  await setResponse('check')
+  await application.evaluate(()=>{globalThis.checkCalls=0})
+  const before=await loads()
+  await key('login-douyin').click()
+  await page.locator('.portal-copy small').filter({hasText:'扫码结果查询'}).waitFor()
+  assert.match(await popupTitle(),/扫码结果查询/)
+  assert.equal(await call('accountState',{site:'douyin'}),'guest')
+  await key('portal-reload').evaluate(el=>el.click())
+  assert.equal(await loads(),before+1)
+  await application.evaluate(({session})=>session.fromPartition('persist:zhiyu-douyin').cookies.set({
+    url:'https://www.douyin.com/',name:'sessionid',value:'isolated-test-marker',secure:true,httpOnly:true
+  }))
+  await key('logout-douyin').waitFor()
+  assert.equal(await children(),0)
+  assert.equal(await application.evaluate(()=>globalThis.checkCalls),1)
+  assert.equal(await loads(),before+1)
+  await logoutDouyin()
+  console.log('PASS transient busy notice and scan-check 429, no new QR, local completion after stale screen')
+  // A session committed by an older build may lack the UI flag. Recover it
+  // on an explicit login click, without navigating to a new login page.
+  await application.evaluate(({session})=>session.fromPartition('persist:zhiyu-douyin').cookies.set({
+    url:'https://www.douyin.com/',name:'sessionid',value:'isolated-test-marker',secure:true,httpOnly:true
+  }))
+  await key('login-douyin').click()
+  await key('logout-douyin').waitFor()
+  assert.equal(await children(),0)
+  assert.equal(await loads(),before+1)
+  await logoutDouyin()
+  console.log('PASS missing local connection flag recovered without loading a new document')
   assert.deepEqual(issues,[])
   console.log('PASS Electron '+await application.evaluate(({app})=>app.getVersion())+' sandboxed providers, synthetic account flags, metadata, playback request, reload, isolated logout')
 }finally{

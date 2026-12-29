@@ -39,6 +39,7 @@ export function inspect({site,video,page,action,position}) {
         el.childElementCount<3&&method.test(label(el))&&el.getClientRects().length>0&&
         el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden'):[]
       const available=candidates.filter(el=>!el.closest(exclude)&&!el.querySelector(exclude)&&
+        (el.matches('button,[role=tab]')||getComputedStyle(el).cursor==='pointer')&&
         (qr||expired||el.closest('[role=tab],[role=tablist],[role=dialog]')||/登录即代表/.test(status)))
       // Layout wrappers often have the same innerText as their child tab.
       // Prefer the actual control, then the leaf whose click bubbles to it.
@@ -54,8 +55,10 @@ export function inspect({site,video,page,action,position}) {
         const b=el.getBoundingClientRect()
         const target=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)
         if(!target||!el.contains(target)||target.closest(exclude)||!el.isConnected||!visible(el))return {state:'form',selected:false}
-        if(!el.closest('[aria-selected=true]')&&typeof el.click==='function')el.click()
-        return {state:'form',selected:true}
+        const selected=()=>!!el.closest('[aria-selected=true],[aria-pressed=true]')
+        if(!selected()&&typeof el.click==='function')el.click()
+        // Dispatching a click alone does not prove that the provider switched.
+        return {state:'form',selected:el.isConnected&&selected()}
       }
       const tabs=action==='inspect'&&(sms||password)?{tabs:{sms:!!sms,password:!!password}}:{}
       // Keep the official form open even if only its QR request was refused.
@@ -65,9 +68,36 @@ export function inspect({site,video,page,action,position}) {
           el=>label(el).length<160&&busy.test(label(el)))
         if(alternatives||notice||status.length<170&&!document.querySelector('video'))return {state:'rateLimited',alternatives,...tabs}
       }
-      if(expired)return {state:'qrExpired',...tabs}
-      if(qr)return {state:'scan',...tabs}
+      // The same heading remains on screen through loading, confirmation and
+      // failure. Only the native account check can ever complete sign-in.
+      const methods=action==='inspect'&&hasForm?{alternatives:true,...tabs}:tabs
+      if(/请使用(?:手机|短信)验证码登录|请通过手机验证码登录/.test(status))return {state:'smsRequired',...methods}
+      if(expired)return {state:'qrExpired',...methods}
+      if(qr||hasForm||status.length<150&&!document.querySelector('video')){
+        if(/已取消登录|登录已取消|扫码已取消|拒绝登录/.test(status))return {state:'cancelled',...methods}
+        if(/已确认登录|登录成功|正在登录|正在跳转/.test(status))return {state:'receiving'}
+        if(/扫码成功|扫描成功|已扫码|已扫描|请在(?:手机|抖音)(?:端|上|App|APP)?确认(?:登录)?/.test(status))return {state:'confirm'}
+      }
+      if(qr&&(hasForm||/扫码登录|使用抖音扫码|打开抖音扫码|扫一扫登录/.test(status))){
+        // Check only visibility, dimensions and load completion. Never access
+        // image URLs, pixels, canvas contents, or the token in a QR code.
+        const graphic=find('img,canvas,svg',el=>{
+          const b=el.getBoundingClientRect()
+          if(b.width<90||b.height<90||b.width>460||Math.abs(b.width-b.height)>b.height*.12||
+              el.tagName==='IMG'&&(!el.complete||!el.naturalWidth))return false
+          if(el.closest('article,[role=article],[aria-hidden=true]'))return false
+          let within=false
+          for(let box=el;box&&box!==document.body;box=box.parentElement){
+            if(getComputedStyle(box).opacity==='0')return false
+            if(!within&&box.clientWidth<=1150&&box.clientHeight<=890&&
+                (box===scan||/扫码登录|扫一扫|二维码|抖音扫码/.test(box.innerText||'')))within=true
+          }
+          return within
+        })
+        if(graphic)return {state:'scan',...methods}
+      }
       if(hasForm)return {state:'form',...tabs}
+      if(/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|扫一扫登录/.test(status))return {state:'loading'}
       const loginControl=el=>{
         const b=el.getBoundingClientRect()
         return b.top<115&&b.top>=0&&b.width<160&&b.height<=65&&label(el)==='登录'&&

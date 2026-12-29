@@ -1,5 +1,5 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowLeft,ArrowDownToLine,Pause,Play,RefreshCw,RotateCcw,RotateCw,Settings2} from 'lucide-react'
+import {ArrowLeft,ArrowDownToLine,AppWindow,Pause,Play,RefreshCw,RotateCcw,RotateCw,Settings2,X} from 'lucide-react'
 import {call,errorMessage,target} from './bridge'
 import {labels} from './catalog'
 import {active,usePauseSeconds} from './account-ui'
@@ -32,6 +32,9 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   const callbacks=useRef({connected,progress,rateLimited})
   callbacks.current={connected,progress,rateLimited}
   const douyinLogin=!item&&site==='douyin'
+  const separate=douyinLogin&&target==='windows'
+  const [saving,save]=useState(false)
+  const confirming=saving||frame.state==='confirm'||frame.state==='receiving'
   const halted=useRef(false)
   // Slow down reloads from the first navigation, while letting the user
   // open the site's dialog immediately when the landing page is ready.
@@ -67,7 +70,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   function canRequest(openDialog=false){
     if(halted.current||performing.current)return false
     if(!douyinLogin)return true
-    if(limitedPane.current||qrRefusedAt.current||Date.now()<lastRequest.current||!openDialog&&Date.now()<retryAt)return false
+    if(confirming||limitedPane.current||qrRefusedAt.current||Date.now()<lastRequest.current||!openDialog&&Date.now()<retryAt)return false
     lastRequest.current=Date.now()+10_000
     setRetryAt(lastRequest.current)
     return true
@@ -106,7 +109,8 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     let previousBounds='',ready=false,nextCheck=0,previousFrame:PlatformFrame['state']='loading'
     const install=async(resizing=false)=>{
       if(!bar.current||disposed||halted.current||resizing&&!ready)return
-      const top=bar.current.getBoundingClientRect().bottom/innerHeight
+      // The native child has its own bounds, independent of this status card.
+      const top=separate ? .12 : bar.current.getBoundingClientRect().bottom/innerHeight
       const bounds=innerWidth+'x'+innerHeight+'@'+top
       if(!(top>0&&top<=.8)||bounds===previousBounds)return
       previousBounds=bounds
@@ -130,17 +134,27 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       if(disposed||halted.current)return
       if(checking)return checking
       if(!force&&Date.now()<nextCheck)return
-      nextCheck=Date.now()+(douyinLogin?2500:1500)
-      checking=call('accountState',{site,verify:true}).then(state=>{
+      nextCheck=Date.now()+(douyinLogin?1000:1500)
+      checking=call('accountState',{site,verify:true}).then(async state=>{
         if(disposed||halted.current)return false
+        if(separate&&active(state)){
+          // Do not destroy the official page on the first session marker.
+          // Allow the confirmation response to finish, then recheck locally.
+          save(true)
+          await new Promise(resolve=>setTimeout(resolve,1200))
+          if(disposed||halted.current)return false
+          state=await call('accountState',{site})
+          if(disposed||halted.current)return false
+        }
         if(active(state)){callbacks.current.connected(site,state);return true}
         if(state==='expired')explain('原登录已失效，请重新登录')
-        else if(manual)explain(state==='unknown'?'暂时无法核对，请检查网络后重试':'尚未确认登录，请在官方页面完成登录')
+        else if(manual)explain(state==='unknown'?'暂时无法核对，请检查网络后重试':
+          douyinLogin?'尚未确认登录。若手机已确认，请在抖音窗口检查是否需要其他验证':'尚未确认登录，请在官方页面完成登录')
         return false
       }).catch(err=>{
         if(manual&&!disposed&&!halted.current)explain(errorMessage(err))
         return false
-      }).finally(()=>{checking=undefined;manual=false})
+      }).finally(()=>{if(!disposed&&separate)save(false);checking=undefined;manual=false})
       return checking
     }
     // A click during an automatic check shares its result, including errors.
@@ -150,6 +164,9 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       if(hidden.current||performing.current){next=window.setTimeout(tick,900);return}
       try{
         const f=await action('inspect')
+        if(disposed||halted.current)return
+        // A late login result takes precedence over a stale error overlay.
+        if(douyinLogin&&f&&(f.state==='rateLimited'||f.qrLimited)&&!limitedPane.current&&await check(true))return
         if(disposed||limited(f)||halted.current)return
         if(!f||f.state==='unavailable'){
           if(!item&&await check(true)||disposed)return
@@ -160,8 +177,8 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         tries=0
         if(!item&&f.state!==previousFrame&&f.state!=='loading')explain('')
         if(f.state!==previousFrame&&douyinLogin){
-          if(['login','form','scan','qrExpired'].includes(f.state))watchUntil=Date.now()+15000
-          if(f.state==='login'||f.state==='loading')guide('')
+          if(['login','form','scan','confirm','receiving','qrExpired'].includes(f.state))watchUntil=Date.now()+15000
+          if(!['form','scan','qrExpired','rateLimited'].includes(f.state))guide('')
         }
         previousFrame=f.state
         paint(f)
@@ -217,7 +234,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       const r=await action(key)
       if(!mounted.current||limited(r))return
       if(key==='smsTab'||key==='passwordTab'){
-        guide(r.selected?(key==='smsTab'?'请在抖音官方页填写手机号和验证码':'请在抖音官方页填写账号和密码'):'请在下方官方页选择登录方式')
+        guide(r.selected?(key==='smsTab'?'请在抖音官方页填写手机号和验证码':'请在抖音官方页填写账号和密码'):'请在抖音官方页选择登录方式')
       }
       if(key==='best'&&r.quality==='locked')explain('当前档位需要登录或额外权限')
       if(key==='best'&&r.quality==='current')explain('当前菜单内没有更高的可用画质')
@@ -237,31 +254,40 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     return ()=>window.removeEventListener('keydown',remote,true)
   },[item,blocked])
   const size=frame.width&&frame.height?frame.width+' × '+frame.height:''
-  const prompt=frame.state==='verify'?'请在下方完成平台验证':item?
+  const prompt=saving?'已收到本机登录信息，正在核对…':
+    frame.state==='verify'?(separate?'请在抖音窗口完成平台验证':'请在下方完成平台验证'):item?
     (size?provider+'官方播放 · '+size:slow?'若页面未开始播放，可切回知屿播放':'正在打开官方播放器…'):
+    frame.checkLimited?'抖音限制了扫码结果查询，暂勿刷新。可在官方页选择其他登录方式':
+    frame.state==='confirm'?'已扫码，请在手机上确认。确认后请保持登录窗打开':
+    frame.state==='receiving'?'正在等待电脑收到登录结果，请勿刷新':
+    frame.state==='cancelled'?'已取消登录，请在官方页重新选择登录方式':
+    frame.state==='smsRequired'?'抖音要求使用手机验证码登录，请在官方页操作':
     methodHint?methodHint+(holdQr?'，暂勿刷新':''):
     holdQr?'抖音提示访问频繁，可选验证码或密码登录，暂勿刷新':
     frame.qrLimited?'二维码请求受限，正在检查其他登录方式…':
-    frame.state==='qrExpired'?(douyinLogin?'二维码已失效，可选验证码或密码登录':'二维码已失效，请在官方页手动刷新'):
+    frame.state==='qrExpired'?(douyinLogin?'二维码已失效。若手机已确认，请稍候，暂勿重复扫码':'二维码已失效，请在官方页手动刷新'):
     frame.state==='form'?'请在官方页选择登录方式':
-    frame.state==='scan'?(douyinLogin?'可用验证码、密码或抖音 App 扫码登录':'打开'+provider+' App 扫码，在手机上确认'):
+    frame.state==='scan'?(douyinLogin?'请用抖音 App 扫码并在手机上确认':'打开'+provider+' App 扫码，在手机上确认'):
     frame.state==='loading'?(slow?'官网响应较慢，请稍候，避免重复刷新':'正在打开官方登录页…'):
+    separate?'请在抖音窗口右上角点「登录」，也可在这里打开登录表单':
     site==='douyin'?'点「打开登录窗」或下方的「登录」':'用'+provider+' App 扫码，按平台提示完成登录'
-  const alert=item&&notice||(frame.state==='qrExpired'||frame.state==='verify'?'':issue)
+  const alert=item&&notice||(saving||frame.state==='verify'||(!douyinLogin&&frame.state==='qrExpired')?'':issue)
   const message=alert?(size?size+' · ':'')+alert:prompt
   const running=job?.state==='queued'||job?.state==='running'
   const pct=job&&transferPercent(job)
   const label=job?.state==='done'?'已下载':running?(pct!==undefined?pct+'%':'暂停'):job?.state==='paused'?'继续':'下载'
   const methods=douyinLogin&&frame.state!=='verify'?frame.tabs:undefined
-  return <div className="official" role="dialog" aria-modal="true" aria-label={provider+(item?'官方播放':'官方登录')}>
+  return <div className={separate?'official login-companion':'official'} role="dialog" aria-modal="true" aria-label={provider+(item?'官方播放':'官方登录')}>
     <div ref={bar} className={'portal-bar'+(methods?' with-methods':'')}>
       <div className="portal-text">
         <span className={'site-mark '+site} aria-hidden="true">{site==='bili'?'B':'抖'}</span>
         <div className="portal-copy"><b>{item?item.episode.title:provider+' · 官方登录'}</b>
-          <small title={message}>{message}</small></div>
+          <small role="status" title={message}>{message}</small></div>
       </div>
+      {separate&&frame.state!=='unavailable'&&<button className="action primary" data-key="portal-show" onClick={()=>press('show')}><AppWindow/>显示抖音登录窗口</button>}
       <div className="portal-buttons">
-        <button className="action glass compact" data-key="portal-back" onClick={close}><ArrowLeft/>返回</button>
+        {separate?<button className="round login-close" data-key="portal-back" onClick={close} aria-label="关闭登录窗口并返回"><X/></button>:
+          <button className="action glass compact" data-key="portal-back" onClick={close}><ArrowLeft/>返回</button>}
         {item?<><button aria-label="快退十秒" className="round" onClick={()=>press('rewind')}><RotateCcw/></button>
           <button aria-label={frame.paused?'播放':'暂停'} data-key="site-pause" className="round" onClick={()=>press('toggle')}>{frame.paused?<Play/>:<Pause/>}</button>
           <button aria-label="快进十秒" className="round" onClick={()=>press('forward')}><RotateCw/></button>
@@ -269,14 +295,14 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           <button className="action glass compact" data-key="site-normal" onClick={()=>regular(item,latest.current.position||position)}>知屿播放</button>
           <button className="action primary compact" data-key="site-download" disabled={job?.state==='done'} onClick={()=>download(item)}>{running?<Pause/>:<ArrowDownToLine/>}{label}</button>
         </>:<>
-          <button className="action glass compact" data-key="portal-reload" aria-disabled={holdQr||!!frame.qrLimited||seconds>0} onClick={retry}><RefreshCw/>{holdQr||frame.qrLimited?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>
+          <button className="action glass compact" data-key="portal-reload" aria-disabled={confirming||holdQr||!!frame.qrLimited||seconds>0} onClick={retry}><RefreshCw/>{confirming||holdQr||frame.qrLimited?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>
           {methods?.sms&&<button className="action glass compact" data-key="portal-sms" aria-label="切换到抖音验证码登录" onClick={()=>press('smsTab')}>验证码</button>}
           {methods?.password&&<button className="action glass compact" data-key="portal-password" aria-label="切换到抖音密码登录" onClick={()=>press('passwordTab')}>密码</button>}
-          {douyinLogin&&!holdQr&&frame.state==='login'&&<button className="action glass compact" data-key="portal-login" aria-disabled={seconds>0&&lastRequest.current>0} onClick={()=>press('login')}>打开登录窗</button>}
-          <button className="action primary compact" data-key="portal-done" onClick={()=>confirmLogin.current()}>{douyinLogin?'已完成登录':'已扫码'}</button>
+          {douyinLogin&&!holdQr&&frame.state==='login'&&<button className="action glass compact" data-key="portal-login" aria-disabled={seconds>0&&lastRequest.current>0} onClick={()=>press('login')}>{separate?'打开登录表单':'打开登录窗'}</button>}
+          <button className={'action compact '+(separate?'glass':'primary')} data-key="portal-done" onClick={()=>confirmLogin.current()}>{separate?'核对登录状态':douyinLogin?'已完成登录':'已扫码'}</button>
         </>}
       </div>
     </div>
-    {!item&&<div className="portal-error"><p>{issue||(slow?'等待官方页面响应，请勿反复刷新':'正在连接'+provider+'…')}</p></div>}
+    {!item&&!separate&&<div className="portal-error"><p>{issue||(slow?'等待官方页面响应，请勿反复刷新':'正在连接'+provider+'…')}</p></div>}
   </div>
 }

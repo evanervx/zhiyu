@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
+import {version as desktopVersion} from '../package.json'
 import {Bookmark, Check, ChevronRight, CircleAlert, Download, Link2, ListFilter, Play, Search, Star, Trash2, Usb, X} from 'lucide-react'
 import {channels as builtIn, programs, match, preferences, topicKeys, topics, topicArt, art, thumb, editorial, featured, profileCount, artwork, fromShare, labels} from './catalog'
 import type { Prefs } from './catalog'
@@ -219,7 +220,11 @@ function App(){
     if(videoInfo){showInfo(undefined);return}
     if(busy){transaction.current++;setBusy('');return}
     if(modal){showModal(undefined);return}
-    if(portal){setPortal(undefined);return}
+    if(portal){
+      if(!portal.item&&portal.site==='douyin')void accounts.recoverDouyin()
+      setPortal(undefined)
+      return
+    }
     if(editing){setEditing(undefined);return}
     if(session){leave();return}
     const entry=historyStack.current.pop()
@@ -605,6 +610,9 @@ function App(){
           if(accounts.linked[site]&&accounts.states[site]==='expired'){
             showModal({title:'重新登录'+labels[site]+'？',body:'先清除本机已失效的登录状态，再打开官方登录页。下载和观看进度会保留。',confirm:'重新登录',
               act:()=>{void accounts.logout(site).then(done=>{if(done)setPortal({site})})}})
+          }else if(site==='douyin'&&window.ZhiyuDesktop){
+            // The previous version could miss a successful login on close.
+            void accounts.recoverDouyin().then(done=>{if(!done)setPortal({site})})
           }else setPortal({site})
         }} confirm={site=>showModal({title:'退出本机的'+labels[site]+'账号？',body:'将清除知屿中该平台的登录状态，已下载的视频、频道和观看进度都会保留。',confirm:'退出登录',destructive:true,act:()=>{void accounts.logout(site)}})}/>
         <div className="setting"><div><strong>家庭年龄范围</strong><small>仅显示不高于所选建议年龄的栏目。年龄来自原清单，具体节目请家长把关。</small></div>
@@ -615,7 +623,7 @@ function App(){
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.3.7</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · {target==='windows'?desktopVersion:'0.3.7'}</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>
@@ -627,7 +635,7 @@ function App(){
     {videoInfo&&<VideoDetails item={videoInfo} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
     {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
       job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
-      rateLimited={keepOpen=>{accounts.limitDouyin();if(!keepOpen)setPortal(undefined)}}
+      rateLimited={keepOpen=>{accounts.limitDouyin();if(!keepOpen)back()}}
       connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
       regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}
