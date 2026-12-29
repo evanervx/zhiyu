@@ -119,6 +119,46 @@ class OfflineInstrumentation:Instrumentation(){
         complete{done->PlatformAccounts.signOut("douyin",done)}
         check(state("douyin")=="guest")
         pass("isolated app markers, rejected destination and per-site sign-out")
+        checkLoginPage(app)
+    }
+    // Exercise the actual bundled page reader in the device WebView. Only
+    // static, in-memory markup is supplied and networking stays disabled.
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun checkLoginPage(app:Context){
+        val reader=app.assets.open("platform-page.js").bufferedReader().use{it.readText()}
+        val html="""<!doctype html><meta charset=utf-8><h2>扫码登录</h2><p>二维码失效<br>点击刷新</p>
+            <section>验证码登录</section><aside>访问太频繁，请稍后再试</aside>"""
+        val code="""(()=>{
+            $reader
+            const state=()=>ZhiyuSite.inspect({site:'douyin',action:'inspect'}).state
+            const results=[state()]
+            for(const tag of ['aside','p','h2']){
+                document.querySelector(tag).remove()
+                results.push(state())
+            }
+            document.title='安全验证'
+            results.push(state())
+            return results
+        })()"""
+        val latch=CountDownLatch(1)
+        lateinit var page:android.webkit.WebView
+        var result=""
+        runOnMainSync{
+            page=android.webkit.WebView(app)
+            page.settings.blockNetworkLoads=true
+            page.settings.javaScriptEnabled=true
+            page.webViewClient=object:android.webkit.WebViewClient(){
+                override fun onPageFinished(v:android.webkit.WebView,url:String){
+                    v.evaluateJavascript(code){raw->result=raw.orEmpty();latch.countDown()}
+                }
+            }
+            page.loadDataWithBaseURL("https://www.douyin.com/user/self",html,"text/html","utf-8",null)
+        }
+        try{
+            check(latch.await(15,TimeUnit.SECONDS)){"Local login fixture timed out"}
+            check(result=="""["rateLimited","qrExpired","scan","form","verify"]"""){"Unexpected login states $result"}
+        }finally{runOnMainSync{page.destroy()}}
+        pass("Android WebView detects rate limit before expired QR, scan, form and verification")
     }
     private fun testTree(ctx:Context){
         val start=Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

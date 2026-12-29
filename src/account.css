@@ -12,6 +12,9 @@
 .site-mark.bili{color:#98dff7;background:#153445}
 .site-mark.douyin{color:#e6effa;background:#242b3e;text-shadow:-1px 0 #33c5c2,1px 1px #f05878}
 .site-actions{gap:.35rem}
+.site-actions [aria-disabled="true"],.portal-buttons [aria-disabled="true"]{color:#c3cddd;background:#ffffff09}
+.login-pause{display:grid;gap:.24rem;margin-top:.85rem;border-radius:.7rem;padding:.75rem .95rem;background:#ffbf6410;font-size:.85rem;line-height:1.55;color:#dfe5ef}
+.login-pause b{font-weight:600;color:var(--gold)}
 .site-actions .round svg{width:1.15rem;height:1.15rem}
 .portal-bar{padding:.65rem clamp(.8rem,2vw,2rem);background:#131e2b;justify-content:space-between;gap:.7rem;min-height:3.95rem}
 .portal-text{min-width:0;gap:.8rem}

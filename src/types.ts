@@ -90,7 +90,7 @@ export type AccountSite='bili'|'douyin'
 export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
 export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
 export type SiteAction='inspect'|'login'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
-export type PlatformFrame={state:'loading'|'login'|'scan'|'verify'|'watch'|'unavailable';paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
+export type PlatformFrame={state:'loading'|'login'|'scan'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
 export interface Calls {
   openPlatform: [PlatformRequest,void]
   platformAction: [{site:AccountSite;action:SiteAction;position?:number},PlatformFrame]

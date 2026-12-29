@@ -24,6 +24,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
     private var linked=false
     private var failed=false
     private var ready=false
+    private var rateLimited=false
     private var pageNumber=1
     private val player by lazy { activity.assets.open("platform-page.js").bufferedReader().use{it.readText()} }
     private val directory by lazy { JSONObject(activity.assets.open("directories.json").bufferedReader().use{it.readText()}) }
@@ -78,11 +79,12 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
             topMargin=home.paddingTop+ceil(top*(home.height-home.paddingTop-home.paddingBottom)).toInt()
             bottomMargin=home.paddingBottom
         }
-        if(view!=null&&!failed&&selected==url&&profile==id&&series==album&&portal==site&&linked==connect){view?.layoutParams=layout;return}
+        val login=site!=null&&post.isEmpty()
+        if(view!=null&&(login||!failed)&&selected==url&&profile==id&&series==album&&portal==site&&linked==connect){view?.layoutParams=layout;return}
         close()
         selected=url;profile=id;video=post;series=album
         val page=WebView(activity)
-        portal=site;pageNumber=number;linked=connect;failed=false;ready=false
+        portal=site;pageNumber=number;linked=connect;failed=false;ready=false;rateLimited=false
         view=page
         if(connect)PlatformAccounts.attach(page,site?:"douyin")
         else CookieManager.getInstance().setAcceptThirdPartyCookies(page,false)
@@ -122,14 +124,17 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
                 if(r.isForMainFrame&&v===view)failed=true
             }
             override fun onReceivedHttpError(v:WebView,r:WebResourceRequest,res:WebResourceResponse){
-                if(r.isForMainFrame&&v===view&&res.statusCode>=400)failed=true
+                if(!r.isForMainFrame||v!==view||res.statusCode<400)return
+                if(res.statusCode==429&&portal=="douyin"&&video.isEmpty())rateLimited=true
+                else failed=true
             }
             override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=
                 r.url.scheme!="https"||(r.isForMainFrame&&!accepts(r.url))
             override fun doUpdateVisitedHistory(v:WebView,url:String,isReload:Boolean){
                 if(v!==view||url=="about:blank"||accepts(Uri.parse(url)))return
                 val now=android.os.SystemClock.elapsedRealtime()
-                if(lastRestore>0&&now-lastRestore<10000){
+                // Do not reload a rejected login route or request a fresh QR.
+                if(login||lastRestore>0&&now-lastRestore<10000){
                     failed=true
                     v.stopLoading()
                     v.visibility=View.INVISIBLE
@@ -155,6 +160,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
         val action=args.optString("action")
         if(action=="show")page.visibility=View.VISIBLE
         if(action=="hide")page.visibility=View.INVISIBLE
+        if(rateLimited){reply(JSONObject().put("state","rateLimited"));return}
         val waiting=JSONObject().put("state",if(failed)"unavailable" else "loading")
         if(failed||!ready||!accepts(Uri.parse(page.url?:""))){reply(waiting);return}
         val data=JSONObject().put("site",site).put("video",video).put("page",pageNumber).put("action",action)

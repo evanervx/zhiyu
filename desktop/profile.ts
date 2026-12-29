@@ -11,7 +11,7 @@ import type {PlatformRequest} from '../src/types.ts'
 
 // External pages never receive the application preload, local media scheme or
 // native bridge. The isolated observer only sees vetted control requests.
-type Panel={view:WebContentsView;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;failed?:boolean;top:number;portal?:PlatformRequest;linked?:boolean}
+type Panel={view:WebContentsView;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;failed?:boolean;rateLimited?:boolean;top:number;portal?:PlatformRequest;linked?:boolean}
 let active:Panel|undefined
 const ui=(file:string)=>readFileSync(path.join(__dirname,'../ui',file),'utf8')
 export function closeProfile(){
@@ -42,10 +42,11 @@ export function openPlatform(win:BrowserWindow,p:PlatformRequest){
 }
 function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'>){
   const {profile,portal}=p
+  const login=!!portal&&!portal.video
   if(!Number.isFinite(p.top)||p.top<=0||p.top>.8)throw Error('窗口太小，请放大窗口')
   const [width,height]=win.getContentSize(),y=Math.ceil(height*p.top)
   const bounds={x:0,y,width,height:height-y}
-  if(active?.url===url&&active.profile===profile&&active.series===p.series&&active.linked===p.linked&&!active.failed){
+  if(active?.url===url&&active.profile===profile&&active.series===p.series&&active.linked===p.linked&&(login||!active.failed)){
     active.view.setBounds(bounds)
     if(portal)active.view.webContents.setZoomFactor(Math.min(1,width/1060))
     return
@@ -59,6 +60,9 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'>){
   const web=view.webContents
   const failed=()=>{if(active?.view===view)active.failed=true}
   web.setWindowOpenHandler(()=>({action:'deny'}))
+  web.on('did-navigate',(_event,_url,status)=>{
+    if(active?.view===view&&portal?.site==='douyin'&&!portal.video&&status===429)active.rateLimited=true
+  })
   const allowed=(raw:string)=>{
     if(portal)return allowPlatform(portal,raw)
     try{const x=new URL(raw);return !x.username&&!x.password&&x.origin+x.pathname.replace(/\/$/,'')===url}catch{return false}
@@ -68,8 +72,8 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'>){
   let lastRestore=0
   web.on('did-navigate-in-page',(_e,u,main)=>{
     if(!main||allowed(u)||active?.view!==view)return
-    // A changed provider route must not cause a perpetual reload.
-    if(Date.now()-lastRestore<10000){
+    // A login navigation or resize must never silently issue another QR.
+    if(login||Date.now()-lastRestore<10000){
       failed();web.stop();web.setAudioMuted(true);view.setVisible(false)
       return
     }
@@ -92,6 +96,7 @@ export async function platformAction(args:Calls['platformAction'][0]){
   const s=active
   if(!s?.portal||s.portal.site!==args.site)throw Error('页面已关闭')
   const web=s.view.webContents
+  if(s.rateLimited)return {state:'rateLimited'}
   if(s.failed||web.isDestroyed())return {state:'unavailable'}
   const {action,position}=args
   if(action==='hide'||action==='show')s.view.setVisible(action==='show')

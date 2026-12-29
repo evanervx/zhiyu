@@ -74,7 +74,7 @@ export function VideoDetails({item,close,platform}:{item:Selection;close:()=>voi
         <span role="status">{pending?'正在更新…':hint}</span>
       </div>
       <div className="hero-actions">
-        {platform&&<button className="action glass compact" data-key="info-platform" onClick={platform}>官方播放</button>}
+        {platform&&<button className="action glass compact" data-key="info-platform" title="在知屿内打开平台的原始网页" onClick={platform}>查看原网页</button>}
         <button className="action primary compact" data-key="info-refresh" onClick={refresh} aria-disabled={pending}><RefreshCw/>更新资料</button>
       </div>
     </div>

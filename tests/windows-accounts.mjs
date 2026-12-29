@@ -34,6 +34,13 @@ try{
     // All https responses are local fixtures in the dedicated test process.
     for(const site of [b,d])site.protocol.handle('https',request=>{
       const u=new URL(request.url)
+      if(u.host==='www.douyin.com'&&u.pathname==='/user/self'&&globalThis.dyResponse){
+        globalThis.loginLoads++
+        const html=globalThis.rejectRoute?'<script>history.pushState({},"","/not-a-login-route")</script>':
+          globalThis.dyResponse===429?'Too Many Requests':
+          '<h2>扫码登录</h2><div class="qrcode" style="width:152px;height:152px">二维码失效<br>点击刷新</div><p>验证码登录</p><div>访问太频繁，请稍后再试</div>'
+        return new Response('<!doctype html><meta charset="UTF-8">'+html,{status:globalThis.dyResponse,headers:{'Content-Type':'text/html'}})
+      }
       if(u.pathname==='/x/web-interface/nav')return Response.json({code:0,data:{isLogin:true}})
       if(u.pathname==='/x/web-interface/view')return Response.json({code:0,data:{fixture:true}})
       if(u.pathname==='/x/player/playurl')return Response.json({code:0,data:{quality:80}})
@@ -77,6 +84,38 @@ try{
   await key('ok').click()
   await key('login-douyin').waitFor()
   assert.equal(await call('accountState',{site:'douyin'}),'guest')
+  // No provider contact. Verify both an HTTP refusal and a success page
+  // containing a brief error notice on top of an expired QR.
+  async function expectState(expected){
+    let state
+    for(let n=0;n<30;n++){
+      state=(await call('platformAction',{site:'douyin',action:'inspect'})).state
+      if(state===expected)break
+      await page.waitForTimeout(100)
+    }
+    assert.equal(state,expected)
+  }
+  await application.evaluate(()=>{globalThis.loginLoads=0;globalThis.dyResponse=200;globalThis.rejectRoute=true})
+  await call('openPlatform',{site:'douyin',top:.12})
+  await expectState('unavailable')
+  await call('openPlatform',{site:'douyin',top:.18})
+  await expectState('unavailable')
+  assert.equal(await application.evaluate(()=>globalThis.loginLoads),1)
+  await call('closeProfile')
+  await application.evaluate(()=>{globalThis.loginLoads=0;globalThis.rejectRoute=false;globalThis.dyResponse=429})
+  await call('openPlatform',{site:'douyin',top:.12})
+  await expectState('rateLimited')
+  await call('closeProfile')
+  await application.evaluate(()=>{globalThis.dyResponse=200})
+  await key('login-douyin').click()
+  await page.locator('.login-pause').waitFor()
+  assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),0)
+  await key('login-douyin').evaluate(el=>el.click())
+  await page.waitForTimeout(1650)
+  assert.equal(await application.evaluate(()=>globalThis.loginLoads),2)
+  assert.equal(await call('accountState',{site:'douyin'}),'guest')
+  assert.equal(await page.locator('.official').count(),0)
+  console.log('PASS Douyin refused route, resize, HTTP 429 and expired QR + rate warning without retry')
   assert.deepEqual(issues,[])
   console.log('PASS Electron '+await application.evaluate(({app})=>app.getVersion())+' sandboxed providers, synthetic account flags, metadata, playback request, reload, isolated logout')
 }finally{

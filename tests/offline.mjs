@@ -18,7 +18,7 @@ const key=k=>page.locator('[data-key="'+k+'"]')
 async function open(offline){
   app=await electron.launch({
     executablePath:path.resolve(packaged||'node_modules/electron/dist/electron.exe'),env,timeout:45000,
-    args:[...(packaged?[]:['.']),'--mute-audio','--zhiyu-qa-hidden','--force-device-scale-factor=1','--user-data-dir='+profile]
+    args:[...(packaged?[]:['.']),'--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server','--disable-background-networking','--mute-audio','--zhiyu-qa-hidden','--force-device-scale-factor=1','--user-data-dir='+profile]
   })
   page=await app.firstWindow()
   page.setDefaultTimeout(18000)
@@ -95,6 +95,72 @@ async function wait(id,ready){
   throw Error(id+' '+JSON.stringify(await state(id))+' '+await page.locator('[role=status]').allInnerTexts())
 }
 async function close(){await app?.close();app=undefined}
+async function signedPlayback(){
+  const episode=programs.langhua.find(e=>e.id==='BV1NA1CzFEzJ')
+  assert.ok(episode?.title.includes('烧烤幕后'))
+  await app.evaluate(async({session},e)=>{
+    const b=session.fromPartition('persist:zhiyu-bili')
+    await b.cookies.set({url:'https://api.bilibili.com/',name:'SESSDATA',value:'isolated-test-marker',secure:true,httpOnly:true})
+    globalThis.signedRequests=[]
+    b.protocol.handle('https',request=>{
+      const u=new URL(request.url)
+      const data=body=>Response.json({code:0,data:body})
+      if(u.host==='api.bilibili.com'){
+        if(u.pathname==='/x/web-interface/nav')return data({isLogin:true})
+        if(u.searchParams.get('bvid')===e.id){
+          if(u.pathname==='/x/web-interface/view')return data({bvid:e.id,cid:e.cid,owner:{mid:e.owner},duration:17,rights:{download:1}})
+          if(u.pathname==='/x/player/playurl'&&u.searchParams.get('cid')===String(e.cid)){
+            globalThis.signedRequests.push(u.searchParams.get('qn'))
+            return data({accept_quality:[80,64,16],quality:64,format:'mp4720',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4?logged'}]})
+          }
+        }
+      }
+      return new Response('unexpected destination',{status:403})
+    })
+  },episode)
+  await page.evaluate(()=>localStorage.setItem('zhiyu-sites-1',JSON.stringify({bili:true,douyin:false})))
+  await page.reload()
+  await key('settings').click()
+  await key('logout-bili').waitFor()
+  await key('default-high').click()
+  await key('nav-explore').click()
+  await key('grid-langhua').click()
+  const row=key('episode-'+episode.id)
+  const checkPlayer=async()=>{
+    await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.3||document.querySelector('.official')!==null)
+    assert.equal(await page.locator('.official').count(),0)
+    assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.length),0)
+    assert.equal(await key('play-source').innerText(),'在线播放')
+    // The stream advertises 720P but the local signal is intentionally 360P.
+    assert.equal(await page.locator('.resolution').innerText(),'640 × 360')
+  }
+  await row.click()
+  await checkPlayer()
+  assert.equal(await key('player-download').isEnabled(),true)
+  await page.mouse.move(470,335)
+  await page.getByRole('button',{name:'暂停',exact:true}).click()
+  await page.waitForFunction(()=>document.querySelector('video').paused)
+  await page.locator('video').evaluate(v=>{v.currentTime=4})
+  await page.waitForFunction(()=>{const v=document.querySelector('video');return !v.seeking&&v.currentTime>=4})
+  if(process.env.ZHIYU_PREVIEWS==='1')await page.screenshot({path:'.tools/qa-034/app-play.png'})
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await row.click()
+  await checkPlayer()
+  assert.ok(await page.locator('video').evaluate(v=>v.currentTime>=3.9))
+  await key('player-download').click()
+  await key('ok').click()
+  await wait(episode.id,job=>job.state==='done')
+  assert.deepEqual(await app.evaluate(()=>globalThis.signedRequests),['80','80','80'])
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await row.click()
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.3)
+  assert.equal(await key('play-source').innerText(),'离线播放')
+  assert.equal(await page.locator('.official').count(),0)
+  assert.deepEqual(await app.evaluate(()=>globalThis.signedRequests),['80','80','80'])
+  console.log('PASS verified session with 720P offer stays in-app, decoded size, pause, resume, download and local replay',episode.id)
+}
 async function checkMenu(expected){
   await page.locator('.play-menu [role=menuitemradio]').first().waitFor()
   const count=await page.locator('.play-menu').evaluate(menu=>{
@@ -420,6 +486,11 @@ try{
   assert.equal(await button.isDisabled(),true)
   assert.deepEqual(errors,[])
   console.log('PASS fullscreen player download confirm, cancel, pause/resume, independent quality and offline playback',qns)
+  await close()
+  await open(false)
+  page.on('pageerror',e=>errors.push(e.message))
+  await signedPlayback()
+  assert.deepEqual(errors,[])
 } finally {
   await close()
   if(path.dirname(profile)===path.resolve('.tools') && path.basename(profile).startsWith('offline-qa-'))fs.rmSync(profile,{recursive:true,force:true,maxRetries:4})

@@ -21,7 +21,7 @@ import {rememberPicture} from './pictures'
 import {ProfilePanel} from './profile'
 import {VideoDetails,VideoLine} from './video-details'
 import {refreshStats,statsFor,trackVideo,updateStats} from './video-data'
-import {AccountSettings,active as signed,preferSitePlayer,useAccounts} from './account-ui'
+import {AccountSettings,active as signed,useAccounts} from './account-ui'
 import {platformOf} from './platform'
 import {SitePanel} from './portal'
 import type {Portal} from './portal'
@@ -74,12 +74,12 @@ function App(){
     toastTimer.current=window.setTimeout(()=>setStatus(''),3600)
   }
   const accounts=useAccounts(page==='settings',note)
-  function portalFor(s:Selection,position=prefs.history[s.episode.id]?.pos||0){
+  function portalFor(s:Selection){
     const site=platformOf(s)
     if(!site||!inView(s))return note('该节目不在当前可播放范围内')
-    if(!navigator.onLine)return note('请先联网再打开官方播放器')
+    if(!navigator.onLine)return note('请先联网再打开平台网页')
     showInfo(undefined)
-    setPortal({site,item:s,position})
+    setPortal({site,item:s,position:prefs.history[s.episode.id]?.pos||0})
   }
   function persist(change:Partial<Prefs>){setPrefs(old=>({...old,...change}))}
   useEffect(()=>{try{localStorage.setItem('zhiyu1',JSON.stringify(prefs))}catch{note('本机存储不足，偏好设置未能保存')}},[prefs])
@@ -295,31 +295,13 @@ function App(){
     return {id:e.id,title:c.name+' · '+e.title,position,media,quality,canOnline,canOffline:local,site:c.source||c.site,
       poster:e.image?.startsWith('covers/')?e.image:art(c.id)}
   }
-  function play(s:Selection,ordinary=false,position=prefs.history[s.episode.id]?.pos||0){
+  function play(s:Selection,onlineOnly=false,position=prefs.history[s.episode.id]?.pos||0){
     const e=s.episode
     if(!inView(s)&&!(canViewDownload(s)&&jobs[e.id]?.state==='done'))return note('该节目不在当前可播放范围内')
     lastCard.current=keyOf()
     run('准备播放',async valid=>{
-      let request:PlayerRequest
-      const site=platformOf(s)
-      const useSite=site&&accounts.linked[site]&&signed(accounts.states[site])&&!ordinary&&prefs.streaming==='high'
-      try{request=await playback(s,ordinary?'online':'auto',prefs.streaming,position)}
-      catch(err){
-        if(valid()&&useSite&&/抖音要求验证|抖音分享页暂不可用|平台未提供完整的公开 MP4|平台只提供了部分内容/.test(errorMessage(err))){
-          portalFor(s,position)
-          return
-        }
-        if(!ordinary&&valid()&&s.channel.profile&&/抖音要求验证|抖音分享页暂不可用/.test(errorMessage(err))){
-          showModal({title:'抖音暂未提供公开片源',body:'可在知屿内打开该作品的抖音官方页，按平台提示完成验证。下载仍需平台单独允许。',confirm:'在应用内查看',act:()=>portalFor(s,position)})
-          return
-        }
-        throw err
-      }
-      if(!valid())return
-      if(useSite&&request.media&&await preferSitePlayer(e.id,request.media)){
-        if(valid())portalFor(s,position)
-        return
-      }
+      // Login may change the available stream, never the destination of a Play action.
+      const request=await playback(s,onlineOnly?'online':'auto',prefs.streaming,position)
       if(!valid())return
       playingItem.current=s
       const result=await call('play',request)
@@ -623,7 +605,7 @@ function App(){
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.3.3</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · 0.3.4</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>
@@ -635,6 +617,7 @@ function App(){
     {videoInfo&&<VideoDetails item={videoInfo} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
     {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
       job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
+      rateLimited={()=>{accounts.limitDouyin();setPortal(undefined)}}
       connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
       regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}

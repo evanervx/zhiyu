@@ -2,11 +2,20 @@ import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {CheckCircle2,LogOut,QrCode,RefreshCw} from 'lucide-react'
 import {call,errorMessage,setBiliSession} from './bridge'
 import {labels} from './catalog'
-import type {AccountSite,AccountState,Media} from './types'
-import {mp4Height} from './playback'
+import type {AccountSite,AccountState} from './types'
 
 const providers=['bili','douyin'] as const
 const prefs='zhiyu-sites-1'
+const pauseKey='zhiyu-douyin-login-pause'
+const pauseMs=60_000
+function readPause(){
+  try{
+    const until=Number(localStorage.getItem(pauseKey))
+    const now=Date.now()
+    if(until>now&&until<=now+pauseMs)return until
+  }catch{}
+  return 0
+}
 type Connections=Record<AccountSite,boolean>
 function saved(){
   try{
@@ -17,6 +26,13 @@ function saved(){
 export function active(status:AccountState){return status==='verified'||status==='local'}
 export function useAccounts(settings:boolean,note:(v:string)=>void){
   const [linked,set]=useState<Connections>(saved)
+  const [pauseUntil,setPause]=useState(readPause)
+  function limitDouyin(){
+    // This device-side pause is not an estimate of the provider's restriction.
+    const until=Date.now()+pauseMs
+    setPause(until)
+    try{localStorage.setItem(pauseKey,String(until))}catch{}
+  }
   const [states,change]=useState<Record<AccountSite,AccountState>>({bili:'guest',douyin:'guest'})
   const [pending,mark]=useState<AccountSite>()
   const token=useRef({bili:0,douyin:0})
@@ -80,12 +96,29 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     save(site,true);apply(site,state)
     note(labels[site]+'已连接')
   }
-  return {states,linked,connect,logout,pending,check}
+  return {states,linked,connect,logout,pending,check,pauseUntil,limitDouyin}
+}
+export function usePauseSeconds(until:number){
+  const remaining=()=>Math.max(0,Math.ceil((until-Date.now())/1000))
+  const [seconds,setSeconds]=useState(remaining)
+  useEffect(()=>{
+    const first=remaining()
+    setSeconds(first)
+    if(!first)return
+    const timer=window.setInterval(()=>{
+      const left=remaining()
+      setSeconds(left)
+      if(!left)clearInterval(timer)
+    },1000)
+    return ()=>clearInterval(timer)
+  },[until])
+  return seconds
 }
 export function AccountSettings({accounts,open,confirm}:{
   accounts:ReturnType<typeof useAccounts>;open:(site:AccountSite)=>void;confirm:(site:AccountSite)=>void
 }){
-  const {states,linked,check,pending}=accounts
+  const {states,linked,check,pending,pauseUntil}=accounts
+  const seconds=usePauseSeconds(pauseUntil)
   const [checking,set]=useState<AccountSite>()
   const refresh=async(site:AccountSite)=>{
     if(checking||pending)return
@@ -99,6 +132,7 @@ export function AccountSettings({accounts,open,confirm}:{
     <div className="connected-sites">
       {providers.map(site=>{
         const state=states[site],ok=linked[site]&&active(state)
+        const paused=site==='douyin'&&seconds>0
         const status=checking===site?'正在核对…':!linked[site]?'未登录':state==='verified'?'已登录':
           state==='expired'?'登录已失效':state==='local'?'已保存登录状态':state==='unknown'?'暂时无法确认':'正在核对…'
         return <div key={site} className="connection">
@@ -106,26 +140,16 @@ export function AccountSettings({accounts,open,confirm}:{
           <div className="site-name"><b>{labels[site]}</b><small className={ok?'ready':''}>{ok&&<CheckCircle2/>}{status}</small></div>
           <div className="site-actions">
             {ok?<button className="round" disabled={!!pending} data-key={'check-'+site} title="重新核对" aria-label={'核对'+labels[site]+'登录状态'} onClick={()=>refresh(site)}><RefreshCw/></button>:
-              <button className="action compact glass" disabled={!!pending} data-key={'login-'+site} onClick={()=>open(site)}><QrCode/>{linked[site]?'重新登录':'扫码登录'}</button>}
+              <button className="action compact glass" disabled={!!pending} aria-disabled={paused||!!pending} data-key={'login-'+site}
+                onClick={()=>{if(site!=='douyin'||!paused&&Date.now()>=pauseUntil)open(site)}}>{paused?'本机暂停 '+seconds+' 秒':<><QrCode/>{linked[site]?'重新登录':'扫码登录'}</>}</button>}
             {linked[site]&&<button className="round" disabled={!!pending} data-key={'logout-'+site} title="退出登录" aria-label={'退出'+labels[site]+'登录'} onClick={()=>confirm(site)}><LogOut/></button>}
           </div>
         </div>
       })}
     </div>
-    <small>高画质按平台权限开放。下载会单独核对保存权限和可用画质。</small>
+    {seconds>0?<div className="login-pause" role="alert">
+      <b>抖音提示访问太频繁</b>
+      <span>本机已暂停登录，请稍后手动重试。期间仍可观看公开节目。</span>
+    </div>:<small>登录后仍使用知屿播放器，画质和下载以平台实际提供的片源为准。</small>}
   </div>
-}
-
-// If the ordinary complete MP4 already reaches Full HD keep the integrated
-// player with its offline controls. Otherwise try the signed-in site player.
-export async function preferSitePlayer(id:string,media:Media){
-  if(media.site!=='douyin'&&media.site!=='bili')return false
-  if(media.site==='bili'&&media.served!=='high')return true
-  const url=media.site==='bili'?media.url:media.variants?.find(v=>v.key==='high')?.probe
-  if(!url)return true
-  try{
-    const s=await call('sample',{id,url})
-    if(!s||s.length>21848)return true
-    return (mp4Height(Uint8Array.from(atob(s),c=>c.charCodeAt(0)))||0)<1080
-  }catch{return true}
 }

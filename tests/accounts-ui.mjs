@@ -6,12 +6,14 @@ import {inspect} from '../src/platform-page.js'
 import {dateLabel} from '../src/statistics.ts'
 
 async function mock(page){
-  await page.evaluate(({owner,profile})=>{
+  const target=programs.langhua.find(e=>e.id==='BV1NA1CzFEzJ')
+  assert.ok(target?.title.includes('烧烤幕后'))
+  await page.evaluate(({target,owner,profile})=>{
     window.checks={bili:'guest',douyin:'guest',requests:[],paused:true,platform:null,expired:false}
     const s=window.checks
     const original=window.ZhiyuAndroid.invoke
     window.ZhiyuAndroid.invoke=(id,op,json)=>{
-      const {site,video,action,url}=JSON.parse(json)
+      const {site,video,action,url,media}=JSON.parse(json)
       const reply=data=>setTimeout(()=>window.zhiyuResult(id,true,data),10)
       s.requests.push(op)
       if(op==='accountState')return reply(s[site])
@@ -19,7 +21,9 @@ async function mock(page){
       if(op==='closeProfile'){s.platform=null;return reply()}
       if(op==='signOut'){s[site]='guest';return reply()}
       if(op==='platformAction'){
+        if(action==='login')s.loginActions=(s.loginActions||0)+1
         if(action==='toggle')s.paused=!s.paused
+        if(!s.item&&s.loginMessage)return reply({state:s.loginMessage})
         return reply(s.item?{state:'watch',width:1280,height:720,duration:240,position:18,paused:s.paused,quality:'locked'}:{state:'scan'})
       }
       if(op==='text'||op==='accountText'){
@@ -31,18 +35,24 @@ async function mock(page){
           const object={aweme_id:loc.pathname.split('/')[3],author:{sec_uid:profile,nickname:'作者'},create_time:1737842400,statistics:{play_count:0,digg_count:18741,comment_count:68}}
           return reply('<script>window._ROUTER_DATA = '+JSON.stringify({loaderData:{share:{videoInfoRes:{item_list:[object]}}}})+'</script>')
         }
+        const sample=loc.searchParams.get('bvid')===target.id
         if(loc.pathname==='/x/web-interface/view')return reply(JSON.stringify({code:0,data:{
-          bvid:loc.searchParams.get('bvid'),cid:251,owner:{mid:owner},duration:240,rights:{download:1},pubdate:1737842400,
+          bvid:loc.searchParams.get('bvid'),cid:sample?target.cid:251,owner:{mid:sample?target.owner:owner},duration:240,rights:{download:1},pubdate:1737842400,
           stat:{view:7654321,like:123456,reply:0}
         }}))
-        if(loc.pathname==='/x/player/playurl')return reply(JSON.stringify({code:0,data:{
-          format:'mp4720',quality:64,timelength:240000,durl:[{url:'https://upos-sz-mirrorhw.bilivideo.com/public.mp4'}]
-        }}))
+        if(loc.pathname==='/x/player/playurl'){
+          if(op==='accountText')s.signedTier=loc.searchParams.get('qn')
+          return reply(JSON.stringify({code:0,data:{
+            format:'mp4',quality:s.resolution||64,accept_quality:[80,64,16],timelength:s.incomplete?29000:240000,
+            durl:[{url:'https://upos-sz-mirrorhw.bilivideo.com/public.mp4'}]
+          }}))
+        }
       }
-      if(op==='prepare')return reply('ready')
+      if(op==='prepare')return reply(media.url)
+      if(op==='play'){s.played=JSON.parse(json);return reply({})}
       return original(id,op,json)
     }
-  },{owner:programs.planet[0].owner,profile:programs.qiuzhi[0].profile})
+  },{target,owner:programs.planet[0].owner,profile:programs.qiuzhi[0].profile})
 }
 async function exercise(browser,issues,mode,w,h){
   const page=await render(browser,w,h,mode,issues)
@@ -50,7 +60,7 @@ async function exercise(browser,issues,mode,w,h){
   const click=k=>key(k).click()
   const closed=()=>page.locator('[role=dialog]').waitFor({state:'detached'})
   const connected=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zhiyu-sites-1')))
-  const capture=id=>process.env.ZHIYU_PREVIEWS==='1'?shot(page,'qa-033/'+id+'-'+mode+'-'+w):Promise.resolve()
+  const capture=id=>process.env.ZHIYU_PREVIEWS==='1'?shot(page,'qa-034/'+id+'-'+mode+'-'+w):Promise.resolve()
   const view=async c=>{await click('nav-explore');await click('grid-'+c)}
   page.setDefaultTimeout(9000)
   try{
@@ -80,6 +90,34 @@ async function exercise(browser,issues,mode,w,h){
       assert.equal((await connected())[site],true)
     }
     assert.deepEqual(await connected(),{bili:true,douyin:true})
+    // A verified login with "highest" selected used to switch this very episode
+    // to a provider webpage whenever the complete MP4 came back as 720P.
+    await key('default-high').click()
+    await view('langhua')
+    const post='BV1NA1CzFEzJ'
+    const play=async(resolution,incomplete=false)=>{
+      await page.evaluate(({resolution,incomplete})=>{
+        Object.assign(window.checks,{requests:[],resolution,incomplete,played:null,signedTier:null})
+      },{resolution,incomplete})
+      await click('episode-'+post)
+      if(incomplete)await page.getByText(/平台只提供了部分内容/).waitFor()
+      else await page.waitForFunction(()=>window.checks.played!==null)
+      const {requests,played,signedTier}=await page.evaluate(()=>window.checks)
+      assert.equal(signedTier,'80')
+      assert.equal(requests.includes('openPlatform'),false)
+      assert.equal(requests.includes('sample'),false)
+      assert.equal(await page.locator('.official').count(),0)
+      if(incomplete)assert.equal(played,null)
+      else{
+        assert.equal(played.id,post)
+        assert.equal(played.media.served,resolution===80?'high':'medium')
+      }
+    }
+    await play(64)
+    await play(80)
+    await play(64,true)
+    await page.evaluate(()=>{window.checks.incomplete=false})
+    console.log('PASS',mode,w,'signed Bilibili 720P and 1080P use built-in player, partial source stays on list')
     if(process.env.ZHIYU_PREVIEWS==='1')await page.waitForTimeout(3750)
     await view('planet')
     const id=programs.planet[0].id
@@ -97,6 +135,7 @@ async function exercise(browser,issues,mode,w,h){
     await page.getByText('已更新平台公开资料').waitFor()
     assert.deepEqual(await page.locator('.totals strong').allInnerTexts(),['7,654,321','123,456','0'])
     assert.ok(await page.evaluate(()=>window.checks.requests.includes('accountText')))
+    assert.equal(await key('info-platform').innerText(),'查看原网页')
     await click('info-platform')
     await page.locator('.portal-copy small').filter({hasText:'1280 × 720'}).waitFor()
     assert.ok(await page.locator('.portal-bar').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
@@ -183,9 +222,20 @@ async function controls(browser){
     assert.equal((await page.evaluate(inspect,p)).quality,'locked')
     assert.equal(await page.evaluate(()=>window.chosen),'')
     assert.equal((await page.evaluate(inspect,{...p,page:3})).state,'unavailable')
-    await simulated('https://www.douyin.com/jingxuan','<div style="width:55px;height:32px" onclick="window.opened=true"><span>登录</span></div>')
+    await simulated('https://www.douyin.com/jingxuan','<div style="width:55px;height:32px" onmouseover="window.hovered=true" onclick="window.opened=true"><span>登录</span></div>')
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'login')
-    assert.equal(await page.evaluate(()=>window.opened),true)
+    assert.equal(await page.evaluate(()=>window.opened&&!window.hovered),true)
+    const dy={site:'douyin',action:'login'}
+    await simulated('https://www.douyin.com/user/self','<h2>扫码登录</h2><div class="qrcode" style="width:150px;height:150px">二维码失效<br>点击刷新</div><p>验证码登录</p><p>'+('示例'.repeat(1150))+'</p><aside>访问太频繁，请稍后再试</aside>')
+    assert.equal((await page.evaluate(inspect,dy)).state,'rateLimited')
+    await page.locator('aside').evaluate(el=>el.remove())
+    assert.equal((await page.evaluate(inspect,dy)).state,'qrExpired')
+    await page.locator('.qrcode').evaluate(el=>el.innerText='二维码已过期')
+    assert.equal((await page.evaluate(inspect,dy)).state,'qrExpired')
+    await page.locator('.qrcode').evaluate(el=>el.innerText='')
+    assert.equal((await page.evaluate(inspect,dy)).state,'scan')
+    await page.locator('h2,.qrcode').evaluateAll(els=>els.forEach(el=>el.remove()))
+    assert.equal((await page.evaluate(inspect,dy)).state,'form')
     await simulated('https://www.douyin.com/', '<canvas></canvas><form><button onclick="window.bad=true">登录</button></form><button onclick="window.good=true">登录</button>')
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'login')
     assert.ok(await page.evaluate(()=>window.good&&!window.bad))
@@ -199,7 +249,75 @@ async function controls(browser){
     console.log('PASS isolated menu, paid exclusion, login action, challenge, official publication time')
   }finally{await page.close()}
 }
+async function loginProtection(browser,issues,mode,w,h){
+  const page=await render(browser,w,h,mode,issues)
+  const key=k=>page.locator('[data-key="'+k+'"]')
+  const signal=state=>page.evaluate(state=>{window.checks.loginMessage=state},state)
+  const prompt=t=>page.locator('.portal-copy small').filter({hasText:t}).waitFor()
+  const time=ms=>page.evaluate(ms=>{const now=Date.now;Date.now=()=>now()+ms},ms)
+  page.setDefaultTimeout(10000)
+  try{
+    await mock(page)
+    await signal('login')
+    await key('settings').click()
+    await key('login-douyin').click()
+    await page.waitForFunction(()=>window.checks.loginActions===1)
+    await key('portal-done').click()
+    await prompt('尚未确认登录')
+    await page.evaluate(()=>{for(const k of ['portal-reload','portal-login','portal-done'])document.querySelector('[data-key="'+k+'"]').click()})
+    await page.waitForTimeout(1620)
+    assert.equal(await page.evaluate(()=>window.checks.loginActions),1)
+    assert.equal(await page.evaluate(()=>window.checks.requests.includes('closeProfile')),false)
+    await signal('qrExpired')
+    await prompt('二维码已失效')
+    await time(11000)
+    await page.waitForFunction(()=>document.querySelector('[data-key="portal-reload"]').getAttribute('aria-disabled')==='false')
+    assert.equal(await page.evaluate(()=>window.checks.loginActions),1)
+    await key('portal-reload').click()
+    await page.waitForFunction(()=>window.checks.requests.includes('closeProfile')&&window.checks.platform==='douyin')
+    await prompt('二维码已失效')
+    await signal('form')
+    await prompt('选择登录方式')
+    await signal('verify')
+    await prompt('完成平台验证')
+    await time(-11000)
+    await signal('rateLimited')
+    await page.locator('.login-pause').waitFor()
+    await page.waitForFunction(()=>window.checks.platform===null)
+    assert.equal(await page.evaluate(()=>window.checks.loginActions),1)
+    assert.equal(await key('login-douyin').getAttribute('aria-disabled'),'true')
+    await key('login-douyin').evaluate(el=>el.click())
+    assert.equal(await page.locator('.official').count(),0)
+    assert.equal(await page.evaluate(()=>localStorage.getItem('zhiyu-sites-1')),null)
+    await page.mouse.move(1,1)
+    await page.waitForTimeout(240)
+    assert.ok(await page.locator('.login-pause').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+    if(process.env.ZHIYU_PREVIEWS==='1')await shot(page,'qa-034/limited-'+mode+'-'+w)
+    assert.ok(await page.locator('.account-setting').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await page.reload()
+    await mock(page)
+    await key('settings').click()
+    await page.locator('.login-pause').waitFor()
+    await key('login-bili').click()
+    await page.waitForFunction(()=>window.checks.platform==='bili')
+    await key('portal-back').click()
+    await page.waitForFunction(()=>window.checks.platform===null)
+    await time(61000)
+    await page.locator('.login-pause').waitFor({state:'detached'})
+    assert.equal(await key('login-douyin').getAttribute('aria-disabled'),'false')
+    assert.equal(await page.evaluate(()=>window.checks.platform),null)
+    assert.equal(await page.evaluate(()=>window.checks.requests.filter(x=>x==='openPlatform').length),1)
+    await key('login-douyin').click()
+    await prompt('扫码')
+    await page.waitForFunction(()=>window.checks.platform==='douyin')
+    assert.equal(await page.evaluate(()=>window.checks.loginActions),undefined)
+    console.log('PASS',mode,w,'one login, expired QR, manual reload, form, challenge, rate limit, restart, manual recovery')
+  }finally{await page.close()}
+}
 export async function accountChecks(browser,issues){
   await controls(browser)
-  for(const args of [['windows',1366,768],['mobile',360,740],['mobile',1024,768],['tv',640,360]])await exercise(browser,issues,...args)
+  for(const args of [['windows',1366,768],['mobile',360,740],['mobile',1024,768],['tv',640,360]]){
+    await loginProtection(browser,issues,...args)
+    await exercise(browser,issues,...args)
+  }
 }

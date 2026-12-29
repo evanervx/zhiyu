@@ -18,13 +18,22 @@ export function inspect({site,video,page,action,position}) {
   }
   const find=(selector,test)=>[...document.querySelectorAll(selector)].find(el=>test(el)&&visible(el))
   const label=el=>(el.innerText||'').trim().replace(/\s+/g,' ')
-  const frameText=(document.body?.innerText||'').slice(0,1800)
+  // The site can keep the QR image and “扫码登录” heading under its error
+  // overlay. Inspect only visible text, including toasts after the page content.
+  const visibleText=document.body?.innerText||''
+  if(!video){
+    const status=(document.title+' '+visibleText).replace(/\s+/g,'')
+    if(!bili&&/(?:访问|登录|请求|操作|获取(?:二维码|验证码)?)(?:过于|过|太|较)?频繁|请勿频繁(?:访问|登录|请求|操作)|(?:登录|请求|访问)次数(?:已达上限|过多)/.test(status))
+      return {state:'rateLimited'}
+    if(/二维码(?:已|已经)?(?:失效|过期|超时)|扫码(?:已)?超时/.test(status))return {state:'qrExpired'}
+  }
+  const frameText=video?visibleText.slice(0,1800):visibleText
   if(/安全验证|验证码中间页|请完成下列验证|请完成安全验证|拖动滑块/.test(document.title+' '+frameText))return {state:'verify'}
   if(!video){
     const scan=find('.login-scan__qrcode,[class*="qrcode"],[class*="qr-code"],[class*="QRCode"]',el=>el.clientWidth>88)
     if(scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText))return {state:'scan'}
     if(!bili){
-      if(/验证码登录|密码登录|登录即代表/.test(frameText))return {state:'login'}
+      if(/验证码登录|密码登录|登录即代表/.test(frameText))return {state:'form'}
       const loginControl=el=>!el.closest('form,a,[role="dialog"],[aria-disabled="true"],[disabled]')&&label(el)==='登录'
       const button=find('button,[role="button"]',loginControl)||find('div,span',el=>{
         // The desktop site may render the header control as nested divs.
@@ -37,8 +46,7 @@ export function inspect({site,video,page,action,position}) {
         const box=button.getBoundingClientRect()
         const target=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
         if(target&&button.contains(target)&&!target.closest('form,a,[role="dialog"],[disabled]')){
-          target.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,clientX:box.left+box.width/2,clientY:box.top+box.height/2}))
-          target.dispatchEvent(new MouseEvent('mouseenter'))
+          // Hover and click can each cause a QR to be issued. Send one click.
           if(target.isConnected&&typeof target.click==='function')target.click()
         }
       }
