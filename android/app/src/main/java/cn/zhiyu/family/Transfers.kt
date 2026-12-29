@@ -26,6 +26,8 @@ internal class Entry(val row:JSONObject) {
     @Volatile var state=row.optString("state","paused")
     @Volatile var bytes=row.optLong("bytes")
     @Volatile var total=row.optLong("total")
+    @Volatile var partial=0L
+    @Volatile var restarted=false
     @Volatile var file=row.optString("file")
     @Volatile var error:String?=null
     @Volatile var call:Call?=null
@@ -37,6 +39,12 @@ internal class Entry(val row:JSONObject) {
     fun snapshot(persist:Boolean,missing:Boolean=false):JSONObject {
         val data=JSONObject().put("id",id).put("volume",volume).put("state",if(missing)"missing" else state)
             .put("bytes",bytes).put("total",total).put("stamp",row.optLong("stamp"))
+        if(!persist&&!missing&&state=="running"&&restarted)data.put("restarted",true)
+        if(!persist&&!mp4&&state!="done"){
+            // Only complete segments are durable. Show incoming bytes without checkpointing them.
+            data.put("total",0).put("completedSegments",sizes.length()).put("totalSegments",times.length())
+            if(!missing&&state=="running")data.put("bytes",bytes+partial)
+        }
         if(!missing)error?.let{data.put("error",it)}
         if(persist) data.put("kind",if(mp4)"mp4" else "hls").put("file",file).put("sizes",sizes)
             .put("times",times).put("etag",row.optString("etag"))
@@ -72,8 +80,13 @@ internal object Transfers {
         for(j in jobs){
             val absent=dir==null||dir.key!=j.volume
             val badFile=!absent && j.state=="done" && runCatching{dir?.existing(j.file)?.length()!=j.bytes}.getOrDefault(true)
-            result.put(j.snapshot(false,absent||badFile))
+            result.put(synchronized(this){j.snapshot(false,absent||badFile)})
         }
+        return result
+    }
+    @Synchronized fun progress():JSONArray {
+        val result=JSONArray()
+        for(j in entries.values)if(j.state=="running"||j.state=="queued")result.put(j.snapshot(false))
         return result
     }
     @Synchronized fun add(c:Context,id:String,media:JSONObject,volume:String){
@@ -92,6 +105,7 @@ internal object Transfers {
             .put("stamp",System.currentTimeMillis()).put("total",media.optLong("size")))
         if(item.state=="done"){item.file="";item.bytes=0;while(item.sizes.length()>0)item.sizes.remove(0)}
         item.stopping=false
+        item.restarted=false
         item.error=null
         item.state="queued"
         entries[id]=item;queue[id]=media
@@ -164,6 +178,7 @@ internal object Transfers {
             requireUser(disk.free<0||disk.free>maxOf(1048576L,j.total-j.bytes),"存储空间不足")
             val file=disk.existing(j.file)?:disk.create().also{
                 j.file=it.name?:throw Notice("无法获取文件名")
+                if(j.bytes>0L)j.restarted=true
                 j.bytes=0
                 synchronized(this){while(j.sizes.length()>0)j.sizes.remove(0);save()}
             }
@@ -184,7 +199,7 @@ internal object Transfers {
             j.state=if(e is Stopped || j.stopping || absent) "paused" else "failed"
             if(j.state=="failed")j.error=e.messageForUser()
         }finally{
-            synchronized(this){j.call=null;j.running=false;save()}
+            synchronized(this){j.call=null;j.partial=0L;j.running=false;save()}
         }
         return true
     }
@@ -207,8 +222,16 @@ internal object Transfers {
         res.use {
             val body=it.body?:throw Notice("空的视频响应")
             val size=body.contentLength()
-            requireUser(size>0 && (expected<=0||size+offset==expected),"无法确认视频长度")
-            j.bytes=offset;j.total=size+offset
+            val total=size+offset
+            requireUser(size>0 && total>offset && (expected<=0||total==expected) &&
+                (offset==0L||j.total==total),"无法确认视频长度")
+            // A response may cover only the first slice even when its body length is correct.
+            if(it.code==206||it.header("Content-Range")!=null){
+                val range="bytes "+offset+"-"+(total-1)+"/"+total
+                requireUser(it.header("Content-Range").equals(range,ignoreCase=true),"视频只返回了部分内容")
+            }
+            if(j.bytes>0L&&offset==0L)j.restarted=true
+            j.bytes=offset;j.total=total
             requireUser(dir.free<0||dir.free>=size,"存储空间不足")
             synchronized(this){j.row.put("etag",tag());save()}
             val source=body.source()
@@ -233,7 +256,10 @@ internal object Transfers {
         val pos=(0 until j.sizes.length()).sumOf{j.sizes.getLong(it)}
         val same=j.times.length()==parts.length()&&(0 until parts.length()).all{j.times.getDouble(it)==parts.getJSONObject(it).getDouble("time")}
         synchronized(this){
+            j.total=0L
+            j.partial=0L
             if(!same||doc.length()<pos){
+                if(j.bytes>0L)j.restarted=true
                 while(j.sizes.length()>0)j.sizes.remove(0)
                 while(j.times.length()>0)j.times.remove(0)
                 for(i in 0 until parts.length())j.times.put(parts.getJSONObject(i).getDouble("time"))
@@ -255,17 +281,19 @@ internal object Transfers {
                         if(n<0)break
                         if(length==0L)requireUser(buffer[0].toInt()==0x47,"分段格式无效")
                         out.write(buffer,0,n);length+=n
+                        j.partial=length
                     }
                     requireUser(length>=188&&length%188==0L && (body.contentLength()<0||length==body.contentLength()),"分段不完整")
                     synchronized(this){
-                        j.sizes.put(length);j.bytes+=length;j.total=j.bytes*parts.length()/(i+1)
+                        j.sizes.put(length);j.bytes+=length;j.partial=0L
                         save()
                     }
-                    report(j.bytes,j.total)
+                    report((i+1).toLong(),parts.length().toLong())
                 }
             }
             out.fd.sync()
         }
+        j.total=j.bytes
     }
 }
 
@@ -292,7 +320,7 @@ class TransferService:Service(){
         return b.setContentTitle("知屿 · 正在下载").setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentText(if(isTv())"保存至 U 盘" else "保存至本机")
             .setContentIntent(launch).setOngoing(true).setOnlyAlertOnce(true)
-            .setProgress(100,(n*100/maxOf(1L,total)).toInt().coerceIn(0,100),total<=0).build()
+            .setProgress(100,(n*100/maxOf(1L,total)).toInt().coerceIn(0,99),total<=0).build()
     }
     private fun pump(){
         if(active)return

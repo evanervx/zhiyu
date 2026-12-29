@@ -59,7 +59,7 @@ async function open(offline){
       const size=body.length
       const result=Readable.from((async function*(){
         for(let i=offset;i<size;i+=16384){
-          if(path==='/sample.mp4')await new Promise(r=>setTimeout(r,12))
+          if(path==='/sample.mp4'||path.endsWith('.ts'))await new Promise(r=>setTimeout(r,42))
           if(options.signal?.aborted)throw Error('Cancelled')
           yield body.subarray(i,i+16384)
         }
@@ -87,36 +87,165 @@ async function wait(id,ready){
   throw Error(id+' '+JSON.stringify(await state(id))+' '+await page.locator('[role=status]').allInnerTexts())
 }
 async function close(){await app?.close();app=undefined}
+async function playerControls(){
+  const sound=page.getByRole('slider',{name:'音量',exact:true})
+  const readVolume=()=>page.evaluate(()=>{
+    const v=document.querySelector('video')
+    return [v.muted,Math.round(v.volume*100),v.currentTime]
+  })
+  const checkVolume=async (expected,muted=false)=>{
+    await page.waitForFunction(({expected,muted})=>{
+      const v=document.querySelector('video')
+      const level=document.querySelector('.volume input')
+      return v.muted===muted&&Math.round(v.volume*100)===expected&&+level.value===(muted?0:expected)
+        &&document.querySelector('.volume span').innerText===level.value+'%'
+    },{expected,muted},{timeout:4000})
+  }
+  const windowState=()=>app.evaluate(({BrowserWindow})=>{
+    const w=BrowserWindow.getAllWindows()[0]
+    return {full:w.isFullScreen(),max:w.isMaximized(),size:w.getContentSize()}
+  })
+  const checkFull=async full=>{
+    const title=full?'退出全屏':'全屏'
+    await page.getByRole('button',{name:title,exact:true}).waitFor({timeout:4000})
+    for(let i=0;i<35&&(await windowState()).full!==full;i++)await sleep(80)
+    assert.equal((await windowState()).full,full)
+  }
+  await page.getByRole('button',{name:'暂停',exact:true}).click()
+  const initial=await windowState()
+  assert.equal(initial.full,false)
+  assert.equal(await page.locator('.resolution').innerText(),'640 × 360')
+  const box=await sound.boundingBox()
+  assert.ok(box.width>=70)
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2)
+  const [,half,time]=await readVolume()
+  assert.ok(half>=48&&half<=52)
+  await page.mouse.down()
+  await page.mouse.move(box.x+box.width*.31,box.y+box.height/2,{steps:6})
+  await page.mouse.up()
+  const [,lower]=await readVolume()
+  assert.ok(lower>=20&&lower<half)
+  await checkVolume(lower)
+  await sound.press('ArrowRight')
+  await checkVolume(lower+1)
+  assert.ok(Math.abs((await readVolume())[2]-time)<.2)
+  await page.mouse.wheel(0,-120)
+  await checkVolume(lower+6)
+  await page.getByRole('button',{name:'静音',exact:true}).click()
+  await checkVolume(lower+6,true)
+  await page.getByRole('button',{name:'开启声音'}).click()
+  await checkVolume(lower+6)
+  await sound.press('Home')
+  await checkVolume(lower+6,true)
+  await page.keyboard.press('m')
+  await checkVolume(lower+6)
+  await sound.press('End')
+  await checkVolume(100)
+  await sound.blur()
+  await page.keyboard.press('ArrowDown')
+  await checkVolume(95)
+  await page.getByRole('button',{name:'全屏',exact:true}).click()
+  await checkFull(true)
+  await page.keyboard.press('Escape')
+  await checkFull(false)
+  assert.deepEqual((await windowState()).size,initial.size)
+  await page.keyboard.press('f')
+  await checkFull(true)
+  await page.getByRole('button',{name:'退出全屏'}).click()
+  await checkFull(false)
+  await page.locator('video').dblclick()
+  await checkFull(true)
+  await page.keyboard.press('F11')
+  await checkFull(false)
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].maximize())
+  await sleep(420)
+  assert.equal((await windowState()).max,true)
+  await page.keyboard.press('f')
+  await checkFull(true)
+  await page.keyboard.press('Escape')
+  await checkFull(false)
+  assert.equal((await windowState()).max,true)
+  await page.keyboard.press('f')
+  await checkFull(true)
+  await page.getByRole('button',{name:'退出播放'}).click()
+  await page.locator('video').waitFor({state:'detached'})
+  await sleep(410)
+  assert.equal((await windowState()).full,false)
+  await assert.rejects(page.evaluate(()=>window.ZhiyuDesktop.call('playerFullscreen',{full:true})))
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].unmaximize())
+  console.log('PASS volume click, drag, arrow, wheel, mute, restore, fullscreen button, keyboard, double-click, max and cleanup', {half,lower})
+}
 try{
   await open(false)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.evaluate(id=>{
+    const pref=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
+    localStorage.setItem('zhiyu1',JSON.stringify({...pref,history:{[id]:{pos:20,duration:972.22,time:Date.now()}}}))
+  },src.planet.id)
+  await page.reload()
   for(const name of cases){
     const id=src[name].id
     await key('nav-explore').click()
     await key('grid-'+name).click()
     await key('detail-download').click()
     await key('ok').click()
-    if(name==='planet'){
-      await wait(id,j=>j.state==='running'&&j.bytes>0)
-      await page.evaluate(id=>window.ZhiyuDesktop.call('pause',{id}),id)
-      await wait(id,j=>j.state==='paused')
-      await sleep(1400)
-      await key('detail-download').click()
+    const ep=key('episode-'+id)
+    const bar=ep.locator('[role=progressbar][aria-label="下载进度"]')
+    await bar.waitFor({timeout:7000})
+    const first=+await bar.getAttribute('aria-valuenow')
+    if(name==='planet')assert.match(await ep.innerText(),/看到 0:20/)
+    await page.waitForFunction(({id,first})=>{
+      const el=document.querySelector('[data-key="episode-'+id+'"] [role=progressbar]')
+      return el&&Number(el.getAttribute('aria-valuenow'))>first
+    },{id,first},{polling:75,timeout:7000})
+    const {value,width}=await bar.evaluate(el=>({
+      value:Number(el.getAttribute('aria-valuenow')),width:el.querySelector('i').style.width
+    }))
+    assert.ok(value>first&&value<100)
+    assert.equal(width,value+'%')
+    if(name==='zi'){
+      assert.match(await ep.innerText(),/\d+ \/ 9 段/)
+      assert.equal((await state(id)).total,0)
     }
+    await key('get-'+id).click()
+    const paused=await wait(id,j=>j.state==='paused')
+    assert.ok(paused.bytes>0)
+    await ep.getByText('已暂停',{exact:false}).waitFor()
+    await key('nav-downloads').click()
+    const row=key('local-'+id)
+    await row.getByText('已暂停',{exact:false}).waitFor()
+    const pos=+(await row.locator('[role=progressbar]').getAttribute('aria-valuenow'))
+    await sleep(380)
+    assert.equal((await state(id)).bytes,paused.bytes)
+    await key('action-'+id).click()
+    await page.waitForFunction(({id,pos})=>{
+      const el=document.querySelector('[data-key="local-'+id+'"] [role=progressbar]')
+      return el&&Number(el.getAttribute('aria-valuenow'))>pos
+    },{id,pos},{polling:75,timeout:7500})
+    console.log('progress + pause + resume',name,first,value,pos)
     const j=await wait(id,j=>j.state==='done')
     assert.equal(j.bytes,j.total)
     assert.ok(j.total>1000000)
+    await row.getByText('已下载 · 离线可看').waitFor()
+    assert.equal(await row.locator('[role=progressbar]').count(),0)
     console.log('downloaded',name,j.bytes)
   }
   const calls=await app.evaluate(()=>globalThis.attempts)
   assert.ok(calls.some(row=>/^bytes=[1-9]\d*-$/.test(row[2])))
   await close()
   await open(true)
+  page.on('pageerror',e=>errors.push(e.message))
   await key('nav-downloads').click()
   assert.equal(await page.locator('.download-row').count(),3)
+  await key('local-'+src.planet.id).click()
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.1,null,{polling:100})
+  await playerControls()
   for(const name of cases){
     await key('local-'+src[name].id).click()
-    await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.videoWidth===640&&v.currentTime>.6},null,{timeout:22000})
+    await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.videoWidth===640&&v.currentTime>.6},null,{polling:100,timeout:22000})
     assert.equal(await page.locator('.screen-top small').innerText(),'离线播放')
+    assert.equal(await page.evaluate(()=>Math.round(document.querySelector('video').volume*100)),95)
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(()=>document.querySelector('video')?.currentTime>10)
     await page.waitForTimeout(350)
@@ -128,6 +257,7 @@ try{
     await key('remove-'+src[name].id).click();await key('ok').click()
     await key('local-'+src[name].id).waitFor({state:'detached'})
   }
+  assert.deepEqual(errors,[])
   assert.deepEqual(await app.evaluate(()=>globalThis.attempts),[])
   assert.equal(await page.locator('.download-row').count(),0)
   console.log('PASS offline read, seek, remove, zero network requests after restart')

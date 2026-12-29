@@ -162,8 +162,32 @@ export function EpisodePic({c,ep}:{c:Channel;ep:Episode}){
   </div>
 }
 export const jobLabel=(job?:Job)=>!job?'下载到'+(tv?' U 盘':'本机'):({
-  queued:'等待下载',running:'下载中',paused:'继续下载',done:'已下载',missing:tv?'插回原 U 盘':'文件不可用',failed:'重试下载'
+  queued:'等待下载',running:job.restarted?'从头下载':'下载中',paused:'继续下载',done:'已下载',missing:tv?'插回原 U 盘':'文件不可用',failed:'重试下载'
 })[job.state]
+function transferPercent(j:Job){
+  const ratio=j.totalSegments?(j.completedSegments||0)/j.totalSegments:j.total?j.bytes/j.total:undefined
+  // Only the final file verification can promote a job to done.
+  return ratio===undefined?undefined:Math.max(0,Math.min(99,Math.floor(ratio*100)))
+}
+function downloadAction(j?:Job){
+  return j?.state==='running'||j?.state==='queued'?'暂停下载':j?.state==='done'?'查看下载':jobLabel(j)
+}
+function Transfer({job:j}:{job:Job}){
+  const pct=transferPercent(j)
+  const label=j.state==='paused'?'已暂停':j.state==='failed'?'下载失败':jobLabel(j)
+  const amount=metric(j.bytes)+(j.total&&!j.totalSegments?' / '+metric(j.total):'')
+  const segments=j.totalSegments?(j.completedSegments||0)+' / '+j.totalSegments+' 段':''
+  const busy=j.state==='running'&&pct===undefined
+  return <div className={'transfer '+j.state}>
+    <small><span>{label}{pct!==undefined?' '+pct+'%':''}</span>{segments&&<span>{segments}</span>}<span>{amount}</span></small>
+    {j.state!=='missing'&&<div className={'progress'+(busy?' pending':'')} role="progressbar" aria-label="下载进度"
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={[label,pct!==undefined?pct+'%':'',segments,amount].filter(Boolean).join('，')}>
+      <i style={busy?undefined:{width:(pct||0)+'%'}}/>
+    </div>}
+    {j.restarted&&j.state==='running'&&<small>当前文件无法续传，已从头开始</small>}
+    {j.error&&<small>{j.error}</small>}
+  </div>
+}
 export function StatusIcon({job}:{job?:Job}){
   if(job?.state==='done')return <CircleCheck/>
   if(job?.state==='running'||job?.state==='queued')return <Pause/>
@@ -238,8 +262,8 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
         {e&&ageAllowed?<><div className="now">{prog?'上次看到 '+formatTime(prog.pos):'当前选集'}<span>{e.title}</span></div>
         <div className="hero-actions">
           <PlayButton pos={prog?.pos} play={()=>play(e)} offline={job?.state==='done'}/>
-          <button className="action glass" data-key="detail-download" onClick={()=>download(e)}>
-            <StatusIcon job={job}/>{jobLabel(job)}
+          <button className="action glass" data-key="detail-download" title={downloadAction(job)} aria-label={downloadAction(job)} onClick={()=>download(e)}>
+            <StatusIcon job={job}/>{jobLabel(job)}{job?.state==='running'&&transferPercent(job)!==undefined?' '+transferPercent(job)+'%':''}
           </button>
           <Like on={favorite} toggle={toggle}/>
         </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||'栏目暂未接入'}</span><Like on={favorite} toggle={toggle}/></div>}
@@ -292,11 +316,11 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
             <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
               <EpisodePic ep={ep} c={c}/>
-              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j&&' · '+jobLabel(j)}{progress&&' · '+formatTime(progress.pos)}</small><b>{ep.title}</b>
-                {progress&&<div className="progress"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
+              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b>
+                {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
               </div>
             </button>
-            <button className={'round '+(j?.state==='done'?'gold':'')} aria-label={jobLabel(j)+' '+ep.title} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>
+            <button className={'round '+(j?.state==='done'?'gold':'')} aria-label={downloadAction(j)+' '+ep.title} title={downloadAction(j)} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>
           </div>
         })}
       </div>
@@ -325,11 +349,10 @@ export function Downloads({list,items,disk,choose,activate,remove,play,go}:{
         const done=j.state==='done'
         return <div key={j.id} className="download-row">
           <button data-key={'local-'+j.id} className="ep-main" onClick={()=>done?play(items[j.id]):activate(j)}>
-            <EpisodePic ep={e} c={c}/><div><small>{c.name} · {metric(j.bytes)}{!done&&j.total>0?' / '+metric(j.total):''}</small><b>{e.title}</b>
-            <small className={done?'gold':''}>{done?(tv?'已存入 U 盘 · 离线可看':'已下载 · 离线可看'):j.error||jobLabel(j)}</small>
-            {!done&&<div className="progress"><i style={{width:(j.total?Math.min(100,j.bytes/j.total*100):0)+'%'}}/></div>}
+            <EpisodePic ep={e} c={c}/><div><small>{c.name}{done&&' · '+metric(j.bytes)}</small><b>{e.title}</b>
+            {done?<small className="gold">{tv?'已存入 U 盘 · 离线可看':'已下载 · 离线可看'}</small>:<Transfer job={j}/>}
           </div></button>
-          <button className="round" data-key={'action-'+j.id} aria-label={done?'离线播放':j.state==='running'||j.state==='queued'?'暂停':jobLabel(j)} onClick={()=>done?play(items[j.id]):activate(j)}>{done?<Play fill="currentColor"/>:<StatusIcon job={j}/>}</button>
+          <button className="round" data-key={'action-'+j.id} aria-label={done?'离线播放':downloadAction(j)} onClick={()=>done?play(items[j.id]):activate(j)}>{done?<Play fill="currentColor"/>:<StatusIcon job={j}/>}</button>
           <button className="round" data-key={'remove-'+j.id} aria-label="移除下载" onClick={()=>remove(j)}><Trash2/></button>
         </div>
       })}</div>}

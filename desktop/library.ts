@@ -19,7 +19,7 @@ export class Library {
   root:string
   private jobs=new Map<string,RecordInfo>()
   private queue=new Map<string,Media>()
-  private current?:{id:string,controller:AbortController}
+  private current?:{id:string,controller:AbortController,finished:Promise<void>,partial?:number}
   private index:string
   constructor(root:string){
     this.root=root
@@ -51,9 +51,24 @@ export class Library {
     const f=this.file(j.id)
     return fs.existsSync(f)&&fs.statSync(f).size===j.bytes && j.bytes>0
   }
+  private snapshot(j:RecordInfo):Job {
+    const state=j.state==='done'&&!this.valid(j)?'missing':j.state
+    const job:Job={id:j.id,bytes:j.bytes,total:j.total,volume:j.volume,stamp:j.stamp,state,error:j.error}
+    if(j.restarted&&state==='running')job.restarted=true
+    if(j.kind==='hls'&&state!=='done'){
+      // A partial TS is visible while receiving, but is not a resumable checkpoint.
+      job.total=0
+      job.completedSegments=j.sizes.length
+      job.totalSegments=j.times.length
+      if(state==='running'&&this.current?.id===j.id)job.bytes+=this.current.partial||0
+    }
+    return job
+  }
   list():Job[] {
-    return [...this.jobs.values()].map(j=>({id:j.id,bytes:j.bytes,total:j.total,volume:j.volume,stamp:j.stamp,
-      state:j.state==='done'&&!this.valid(j)?'missing':j.state,error:j.error})).reverse()
+    return [...this.jobs.values()].map(j=>this.snapshot(j)).reverse()
+  }
+  progress():Job[] {
+    return [...this.jobs.values()].filter(j=>j.state==='running'||j.state==='queued').map(j=>this.snapshot(j))
   }
   add(id:string,media:Media){
     guardMedia(id,media,true)
@@ -62,24 +77,28 @@ export class Library {
     if(this.current?.id===id)throw Error('正在暂停，请稍后重试')
     const times=media.segments?.map(x=>x.time)||[]
     const compatible=old && old.kind===media.kind && JSON.stringify(old.times)===JSON.stringify(times) && (!media.size||old.total===media.size)
-    this.jobs.set(id,{id,volume:'windows',bytes:compatible?old.bytes:0,total:media.size||0,kind:media.kind,state:'queued',stamp:Date.now(),
-      sizes:compatible?old.sizes:[],times,etag:compatible?old.etag:undefined})
+    this.jobs.set(id,{id,volume:'windows',bytes:compatible?old.bytes:0,total:media.size||(compatible&&old.kind==='mp4'?old.total:0),kind:media.kind,state:'queued',stamp:Date.now(),
+      sizes:compatible?old.sizes:[],times,etag:compatible?old.etag:undefined,restarted:old&&old.bytes>0&&!compatible||undefined})
     this.queue.set(id,media)
     this.write()
     void this.next()
   }
   pause(id:string){
     const j=this.jobs.get(id)
-    if(!j||!['running','queued'].includes(j.state))return
+    const active=this.current?.id===id?this.current:undefined
+    if(!j||!['running','queued'].includes(j.state))return active?.finished
     this.queue.delete(id); j.state='paused'
-    if(this.current?.id===id)this.current.controller.abort()
+    active?.controller.abort()
     this.write()
+    // The renderer may resume or delete as soon as the pause is acknowledged.
+    return active?.finished
   }
   stop() {
     this.queue.clear()
     for(const j of this.jobs.values())if(j.state==='running'||j.state==='queued')j.state='paused'
     this.current?.controller.abort()
     this.write()
+    return this.current?.finished
   }
   remove(id:string){
     if(this.current?.id===id)throw Error('请先暂停，稍后再移除')
@@ -95,7 +114,9 @@ export class Library {
     this.queue.delete(id)
     const j=this.jobs.get(id)!
     const controller=new AbortController()
-    this.current={id,controller}
+    let finish!:()=>void
+    const finished=new Promise<void>(resolve=>{finish=resolve})
+    this.current={id,controller,finished}
     j.state='running'
     try{
       this.write()
@@ -111,7 +132,7 @@ export class Library {
       else {j.state='failed'; j.error=String(err).includes('ENOSPC')?'存储空间不足':'未能完整下载，请检查网络后重试'}
     }finally{
       this.current=undefined
-      this.write()
+      try{this.write()}finally{finish()}
       void this.next()
     }
   }
@@ -125,11 +146,21 @@ export class Library {
       res.destroy(); offset=0
       res=(await remote(m.url,m.site,undefined,signal)).res
     }
+    // Content-Length on a 206 describes the slice, not necessarily the rest of the file.
+    const size=Number(res.headers['content-length'])||0
+    const range=/^bytes (\d+)-(\d+)\/(\d+)$/i.exec(res.headers['content-range']||'')
+    const total=m.size || Number(range?.[3]) || (size?offset+size:0)
+    const partial=res.statusCode===206||!!res.headers['content-range']
+    if(!Number.isSafeInteger(total)||total<=offset||size&&size+offset!==total||
+      offset&&j.total&&j.total!==total||
+      partial&&(!range||Number(range[1])!==offset||Number(range[2])!==total-1||Number(range[3])!==total)){
+      res.destroy()
+      throw Error('片源大小异常')
+    }
+    if(j.bytes>0&&!offset)j.restarted=true
     j.etag=stamp(res)
     j.bytes=offset
-    const size=Number(res.headers['content-length'])||0
-    j.total=m.size || (size?offset+size:0)
-    if(size && m.size && size+offset!==m.size || !j.total){res.destroy();throw Error('片源大小异常')}
+    j.total=total
     this.write()
     const f=await fs.promises.open(file,offset?'a':'w')
     let lead=Buffer.alloc(0)
@@ -144,13 +175,18 @@ export class Library {
         } else {await f.writeFile(part); j.bytes+=part.length}
         if(j.bytes>j.total)throw Error('片源长度不一致')
       }
+      if(!res.complete||j.bytes!==j.total)throw Error('文件未完整保存')
       await f.sync()
     } finally {await f.close()}
   }
   private async vod(j:RecordInfo,m:Media,signal:AbortSignal){
     const file=this.file(j.id,true)
+    j.total=0
     j.bytes=j.sizes.reduce((t,n)=>t+n,0)
-    if(!fs.existsSync(file) || fs.statSync(file).size<j.bytes) {j.bytes=0;j.sizes=[]}
+    if(!fs.existsSync(file)||fs.statSync(file).size<j.bytes){
+      if(j.bytes>0)j.restarted=true
+      j.bytes=0;j.sizes=[]
+    }
     // Windows append handles cannot truncate. Discard any partial segment before opening for append.
     if(fs.existsSync(file))await fs.promises.truncate(file,j.bytes)
     const f=await fs.promises.open(file,'a')
@@ -165,10 +201,11 @@ export class Library {
           if(!length&&chunk[0]!==0x47)throw Error('分段类型错误')
           await f.writeFile(chunk)
           length+=chunk.length
+          this.current!.partial=length
         }
         if(!res.complete||length<188||length%188!==0)throw Error('分段不完整')
+        this.current!.partial=0
         j.sizes.push(length);j.bytes+=length
-        j.total=Math.round(j.bytes*parts.length/(n+1))
         this.write()
       }
       j.total=j.bytes

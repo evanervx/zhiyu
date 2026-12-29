@@ -70,7 +70,9 @@ function App(){
   const visible=channels.filter(c=>!prefs.age||c.age<=prefs.age)
   const ok=(c:Channel)=>visible.includes(c)&&!!episodes[c.id]?.length&&!c.pending
   const inView=(s:Selection|undefined)=>!!s&&ok(s.channel)
-  const pending=list.filter(j=>j.state==='queued'||j.state==='running').length
+  const active=list.filter(j=>j.state==='queued'||j.state==='running')
+  const pending=active.length
+  const pendingKey=active.map(j=>j.id).join(',')
   const latest=Object.keys(prefs.history).map(id=>selections[id]).filter(inView).sort((a,b)=>prefs.history[b.episode.id].time-prefs.history[a.episode.id].time)
   const featuredChannels=(prefs.onlyChosen?prefs.chosen:featured).map(byId).filter(c=>c&&ok(c))
   const slides=featuredChannels.length?featuredChannels:visible.filter(ok).slice(0,5)
@@ -97,9 +99,12 @@ function App(){
   async function inspect(report=false){
     const token=++refreshCount.current
     try{
-      const [all,store]=await Promise.all([call('jobs'),call('storage')])
+      // A slow removable volume must not hold up the transfer display.
+      void call('storage').then(store=>{if(refreshCount.current===token)setDisk(store)}).catch(err=>{
+        if(report&&refreshCount.current===token)note(errorMessage(err))
+      })
+      const all=await call('jobs')
       if(refreshCount.current!==token)return
-      setDisk(store)
       setList(prev=>JSON.stringify(all)===JSON.stringify(prev)?prev:all)
       if(initialStorage.current&&!navigator.onLine&&all.some(j=>j.state==='done'))setRoute({page:'downloads'})
       initialStorage.current=false
@@ -121,9 +126,36 @@ function App(){
   },[])
   useEffect(()=>{
     if(!pending&&page!=='downloads'&&!tv)return
-    const t=setInterval(()=>inspect(),pending?1300:5500)
-    return ()=>clearInterval(t)
-  },[page,pending])
+    let stop=false,timer=0
+    const tick=async()=>{
+      if(!pending)await inspect()
+      else {
+        const token=refreshCount.current
+        try{
+          // Query in-memory active jobs only. On completion, refresh the full disk index once.
+          const rows=await call('transferProgress')
+          if(!stop&&token===refreshCount.current){
+            const updates=new Map(rows.map(j=>[j.id,j]))
+            if(rows.length!==pending||active.some(j=>!updates.has(j.id)))await inspect()
+            else setList(prev=>{
+              let changed=false
+              const next=prev.map(j=>{
+                const n=updates.get(j.id)
+                if(!n||n.stamp!==j.stamp||j.state!=='queued'&&j.state!=='running')return j
+                if(n.state===j.state&&n.bytes===j.bytes&&n.total===j.total&&n.restarted===j.restarted&&n.completedSegments===j.completedSegments&&n.totalSegments===j.totalSegments)return j
+                changed=true
+                return n
+              })
+              return changed?next:prev
+            })
+          }
+        }catch{if(!stop)await inspect()}
+      }
+      if(!stop)timer=window.setTimeout(tick,pending?300:5500)
+    }
+    timer=window.setTimeout(tick,pending?160:5500)
+    return ()=>{stop=true;clearTimeout(timer)}
+  },[page,pendingKey])
   function navigate(next:Route){
     if(page!==next.page||next.detail!==route.detail) {
       if(next.page==='home')historyStack.current=[]
@@ -268,7 +300,7 @@ function App(){
         if(media.size&&store.free!==undefined&&store.free>=0&&media.size>store.free+(job?.bytes||0))throw Error('空间不足，请清理后再试')
         await call('download',{id:e.id,media,volume:store.volume})
         void rememberPicture(e.id,thumb(e))
-        await inspect();note('已加入下载，可在「下载」查看进度')
+        await inspect()
       })
     }
     if(tv&&(!disk?.writable||job&&job.volume!==disk.volume)){
@@ -399,11 +431,11 @@ function App(){
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
           <button className="action glass compact" data-key="only" onClick={()=>prefs.chosen.length?persist({onlyChosen:!prefs.onlyChosen}):note('请先在栏目详情中添加精选')}>{prefs.onlyChosen?'只显示自选':'自选和推荐'} · {prefs.chosen.length}</button></div>
-        <div className="setting"><div><strong>哔哩哔哩画质</strong><small>用于在线播放和新下载。具体清晰度由来源平台决定。</small></div>
+        <div className="setting"><div><strong>B 站和抖音画质</strong><small>高清优先尝试 1080P。省流时 B 站请求 360P，抖音使用分享页默认画质。仅影响在线播放和新下载，实际分辨率由平台提供。</small></div>
           <button className="action glass compact" data-key="quality" onClick={()=>persist({economy:!prefs.economy})}>{prefs.economy?'节省流量':'高清优先'}</button></div>
         <div className="setting"><div><strong>离线存储</strong><small>{disk?.label||'未选择存储'}{tv?' · 视频仅保存至 U 盘':''}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.2.0</strong><small>{channels.length} 个通识栏目 · 使用作者作品封面或节目海报。收录数量和主页统计分开显示，实际播放与下载取决于平台权限。</small></div><button data-key="add-by-link" className="action glass compact" onClick={addLink}>添加节目</button></div>
+        <div className="setting"><div><strong>知屿 · 0.2.1</strong><small>{channels.length} 个通识栏目 · 使用作者作品封面或节目海报。收录数量和主页统计分开显示，实际播放与下载取决于平台权限。</small></div><button data-key="add-by-link" className="action glass compact" onClick={addLink}>添加节目</button></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>

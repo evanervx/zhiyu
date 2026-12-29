@@ -17,7 +17,9 @@ try {
         if ($LASTEXITCODE) {throw 'Android 构建失败'}
     }
     $work = Join-Path $root '.signing'
-    $out = Join-Path $root 'release'
+    $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '版本号不正确' }
+    $out = Join-Path (Join-Path $root 'release') $version
     $key = Join-Path $work 'zhiyu.p12'
     $protected = Join-Path $work 'signer.dpapi'
     foreach ($d in @($work,$out)) {

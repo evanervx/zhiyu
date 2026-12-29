@@ -92,10 +92,15 @@ internal object Network {
     }
     fun prepare(id:String,media:JSONObject):String{
         validate(id,media)
-        requireUser(media.getString("site")=="bili","此来源不支持预检")
+        val site=media.getString("site")
+        requireUser(site=="bili"||site=="douyin","此来源不支持预检")
         return try{
             val source=media.getString("url")
-            open(source,"bili",probe=true).use{if(it.request.url.host in deliveryHosts)source else it.request.url.toString()}
+            open(source,site,probe=true).use{
+                val type=it.header("Content-Type").orEmpty().lowercase()
+                requireUser(site!="douyin"||!type.startsWith("text/")&&!type.startsWith("application/json"),"平台暂未提供此视频")
+                if(it.request.url.host in deliveryHosts)source else it.request.url.toString()
+            }
         }catch(e:UnsupportedSource){""}
     }
     fun playerClient(site:String)=client.newBuilder().addInterceptor { chain->

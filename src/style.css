@@ -145,6 +145,16 @@ input::placeholder{color:#a0afc3}
 .progress{height:.22rem;margin-top:.64rem;background:#ffffff22;border-radius:3px;overflow:hidden}
 .thumb .progress{height:.3rem;position:absolute;bottom:0;left:0;right:0;z-index:2}
 .progress i{display:block;height:100%;background:var(--gold)}
+.transfer{margin-top:.26rem;font-variant-numeric:tabular-nums}
+.transfer small{display:flex;gap:.08rem .8rem;flex-wrap:wrap;font-size:.79rem;color:var(--muted)}
+.transfer span{white-space:nowrap}
+.transfer small span:first-child{color:var(--gold);font-weight:500}
+.transfer.failed small span:first-child,.transfer.failed small+small{color:#ffa69a}
+.transfer .progress{height:.28rem;margin-top:.36rem;border-radius:99px}
+.transfer .progress i{transition:width .22s linear;border-radius:inherit}
+.transfer .progress.pending i{width:25%;animation:transfer-pulse 1.4s ease-in-out infinite alternate}
+@keyframes transfer-pulse{from{transform:translateX(0)}to{transform:translateX(300%)}}
+@media(prefers-reduced-motion:reduce){.transfer .progress i{transition:none}.transfer .progress.pending i{width:100%;opacity:.25;animation:none}}
 .download-row{gap:1rem;margin-bottom:.8rem;padding:.85rem 1.25rem .85rem .85rem}
 .download-row .thumb{width:10.8rem}
 .download-row .ep-main b{margin:.25rem 0;font-size:1.06rem}
@@ -181,6 +191,7 @@ input::placeholder{color:#a0afc3}
 .screen-top{display:flex;align-items:center;gap:1rem;top:0;background:linear-gradient(#000c,transparent)}
 .screen-top b{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .screen-top small{margin-left:auto;flex-shrink:0}
+.resolution{flex:none;font-size:.78rem;border:1px solid #ffffff52;border-radius:.4rem;padding:.1rem .54rem;background:#090d144f;font-variant-numeric:tabular-nums}
 .controls{bottom:0;background:linear-gradient(transparent,#000e)}
 .screen input{display:block;width:100%;accent-color:var(--gold);cursor:pointer}
 .screen.quiet{cursor:none}
@@ -188,6 +199,21 @@ input::placeholder{color:#a0afc3}
 .control-row{gap:1.2rem;margin-top:1rem}
 .control-row button{height:2rem;width:2rem}
 .control-row svg{height:1.5rem;width:1.5rem}
+.volume{display:flex;align-items:center;gap:.65rem}
+.volume span{font-size:.84rem;font-variant-numeric:tabular-nums;text-align:right;min-width:2.7rem}
+.screen .volume input{width:clamp(84px,9vw,156px);height:2.1rem}
+.screen input:focus-visible{outline:2px solid var(--gold);outline-offset:4px;border-radius:4px}
+.controls [role=alert]{color:#ffd59e;text-align:right}
+@media(max-width:780px){
+  .control-row{gap:.5rem;font-size:.86rem}
+  .volume{gap:.38rem}
+  .screen .volume input{width:70px}
+}
+@media(max-width:540px){
+  .control-row{flex-wrap:wrap}
+  .volume{margin-left:auto}
+  .resolution{font-size:.7rem}
+}
 .spacer{flex:1}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes appear{from{opacity:.47}to{opacity:1}}

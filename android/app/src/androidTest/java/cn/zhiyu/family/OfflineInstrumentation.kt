@@ -137,11 +137,35 @@ class OfflineInstrumentation:Instrumentation(){
                         .header("Content-Range","bytes "+offset+"-"+(body.size-1)+"/"+body.size)
                         .header("ETag","qa-data").body(slice.toResponseBody()).build()
                 }
+                if(mp4){
+                    val sliceJob=Entry(job.snapshot(true))
+                    val error=runCatching{
+                        Transfers.copy(sliceJob,m,dest,file,{_,_->}){addr,site,offset,call->
+                            val response=reader(addr,site,offset,call)
+                            val size=response.body!!.contentLength()
+                            response.newBuilder().code(206).header("Content-Range","bytes 0-"+(size-1)+"/"+(size+1)).build()
+                        }
+                    }.exceptionOrNull()
+                    check(error is Notice&&error.message?.contains("部分内容")==true)
+                    check(file.length()==0L&&sliceJob.bytes==0L)
+                    pass("MP4 refuses partial HTTP 206 before writing")
+                }
                 var paused=false
                 try {
                     Transfers.copy(job,m,dest,file,{_,_->job.stopping=true},reader)
                 }catch(e:java.io.IOException){paused=job.stopping}
-                check(paused&&job.bytes>0&&job.bytes<job.total)
+                check(paused&&job.bytes>0)
+                if(mp4)check(job.bytes<job.total) else {
+                    val info=job.snapshot(false)
+                    check(info.getLong("total")==0L&&info.getInt("completedSegments")==1)
+                    check(info.getInt("totalSegments")==m.getJSONArray("segments").length()&&info.getInt("totalSegments")>1)
+                    job.state="running"
+                    job.partial=188L
+                    check(job.snapshot(false).getLong("bytes")==job.bytes+188L)
+                    check(job.snapshot(true).getLong("bytes")==job.bytes)
+                    job.state="paused"
+                    check(job.snapshot(false).getLong("bytes")==job.bytes)
+                }
                 check(file.length()==job.bytes)
                 val resume=Entry(job.snapshot(true))
                 var first=true

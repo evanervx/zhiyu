@@ -15,7 +15,18 @@ let library:Library
 let windowRef:BrowserWindow|undefined
 type Watching={token:string; id:string; media?:Media; files:Map<string,string>; controller:AbortController}
 let playing:Watching|undefined
+let playerOwnsFullscreen=false
+function playerFullscreen(full:boolean){
+  const win=windowRef
+  if(!win||win.isDestroyed()||!playing||typeof full!=='boolean')throw Error('播放器未就绪')
+  if(full&&!win.isFullScreen())playerOwnsFullscreen=true
+  if(full!==win.isFullScreen())win.setFullScreen(full)
+  if(!full)playerOwnsFullscreen=false
+  return win.isFullScreen()
+}
 function closePlayer(){
+  if(playerOwnsFullscreen&&windowRef&&!windowRef.isDestroyed())windowRef.setFullScreen(false)
+  playerOwnsFullscreen=false
   playing?.controller.abort()
   playing=undefined
 }
@@ -102,7 +113,13 @@ function openWindow(){
   win.webContents.on('will-navigate',ev=>ev.preventDefault())
   if(!process.argv.includes('--zhiyu-qa-hidden'))win.once('ready-to-show',()=>win.show())
   win.on('close',closeProfile)
-  win.webContents.on('did-start-navigation',(_e,_url,_inPlace,main)=>{if(main)closeProfile()})
+  const syncFullscreen=()=>{
+    if(!win.isFullScreen())playerOwnsFullscreen=false
+    win.webContents.send('player-fullscreen',win.isFullScreen())
+  }
+  win.on('enter-full-screen',syncFullscreen)
+  win.on('leave-full-screen',syncFullscreen)
+  win.webContents.on('did-start-navigation',(_e,_url,inPlace,main)=>{if(main&&!inPlace){closeProfile();closePlayer()}})
   win.on('closed',()=>{closePlayer();windowRef=undefined})
   win.loadURL(ORIGIN+'/index.html')
 }
@@ -121,6 +138,7 @@ app.whenReady().then(()=>{
         case 'readProfile': return await readProfile(p.advance)
         case 'closeProfile': return closeProfile()
         case 'jobs': return library.list()
+        case 'transferProgress': return library.progress()
         case 'storage': return library.info()
         case 'text': return await metadata(p.url)
         case 'expand': return await metadata(p.url,true)
@@ -129,6 +147,7 @@ app.whenReady().then(()=>{
         case 'download': return library.add(p.id,p.media)
         case 'pause': return library.pause(p.id)
         case 'remove': return library.remove(p.id)
+        case 'playerFullscreen': return playerFullscreen(p?.full)
         case 'closePlayer': return closePlayer()
         case 'exit': return windowRef?.close()
         default: throw Error('未支持的操作')

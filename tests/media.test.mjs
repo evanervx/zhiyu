@@ -141,6 +141,46 @@ test('Bilibili multi-part titles carry independent IDs and select the matching C
   await assert.rejects(resolveMedia({...planet,episode:parts[1]},true,bili()),/分集/)
   assert.throws(()=>biliParts(planet.episode,[{cid:'../1'}]))
 })
+test('Douyin requests HD only on the plain public watermarked quality selector',async()=>{
+  const base='https://aweme.snssdk.com/aweme/v1/playwm/?video_id=test123&ratio=720p&line=0&logo_name=one'
+  const high=base.replace('720p','1080p')
+  const fixture=(url=base,save)=>async()=>page({video:{width:3840,height:2160,play_addr:{url_list:[url]},download_addr:save&&{url_list:[save]}}})
+  const stream='https://example.douyinvod.com/file.mp4'
+  const checked=[]
+  const prepare=async(id,media)=>{checked.push([id,media.url]);return stream}
+  for(const download of [true,false]){
+    assert.equal((await resolveMedia(dy,download,fixture(),false,prepare)).url,stream)
+    assert.equal((await resolveMedia(dy,download,fixture(),true,prepare)).url,stream)
+    for(const url of [base+'&signature=unchanged',base+'&ratio=720p',base.replace('playwm','play'),base.replace('aweme','www'),stream]){
+      assert.equal((await resolveMedia(dy,download,fixture(url),false,prepare)).url,url)
+    }
+  }
+  assert.equal((await resolveMedia(dy,true,fixture(base,stream),false,prepare)).url,stream)
+  assert.deepEqual(checked,[high,base,high,base].map(url=>[dy.episode.id,url]))
+  for(const [width,height] of [[1280,720],[720,1280],[640,360]]){
+    const small=async()=>page({video:{width,height,play_addr:{url_list:[base]}}})
+    assert.equal((await resolveMedia(dy,true,small,false,async(_,m)=>m.url)).url,base)
+  }
+  const routes=[]
+  assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>{
+    routes.push(m.url)
+    return routes.length===1?'':stream
+  })).url,stream)
+  assert.deepEqual(routes,[high,high.replace('line=0','line=1')])
+  assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>m.url===base?base:'')).url,base)
+  await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>''),/没有可用的公开线路/)
+  for(const message of ['节目已下架或链接失效','节目暂时不可用（404）','来源暂不可用（502）']){
+    assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>{
+      if(m.url===high)throw Error(message)
+      return m.url
+    })).url,base)
+  }
+  await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>{throw Error('片源拒绝访问')}),/拒绝/)
+  await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>'https://example.org/unknown'),/不受支持/)
+  await assert.rejects(resolveMedia(dy,true,async()=>page({allow_download:false,video:{play_addr:{url_list:[base]}}}),false,prepare),/未开放/)
+  await assert.rejects(resolveMedia(dy,true,async()=>page({status:{allow_download:0},video:{play_addr:{url_list:[base]}}}),false,prepare),/未开放/)
+  assert.equal(checked.length,4)
+})
 test('Douyin parses public share data only and respects restrictions',async()=>{
   const m=await resolveMedia(dy,true,async()=>page())
   assert.ok(m.portrait)

@@ -78,10 +78,11 @@ export async function remote(link:string,site:Site,range?:string,signal?:AbortSi
 }
 export async function prepare(id:string,media:Media) {
   guardMedia(id,media)
-  if(media.site!=='bili')throw Error('此来源不支持预检')
+  if(media.site!=='bili'&&media.site!=='douyin')throw Error('此来源不支持预检')
   try {
     const {res,url}=await remote(media.url,media.site,'bytes=0-15',AbortSignal.timeout(12000))
     res.destroy()
+    if(media.site==='douyin'&&/^(text\/|application\/json)/i.test(res.headers['content-type']||''))throw Error('平台暂未提供此视频')
     return url
   }catch(e){
     if(e instanceof UnsupportedSource)return ''

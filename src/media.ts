@@ -139,16 +139,50 @@ export function ownerMatches(c:Channel, name:string, profile?:string) {
   if(c.profile)return c.profile===profile
   return !!name && normalize(c.name)===normalize(name)
 }
-async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage):Promise<Media> {
+// Only negotiate the public watermarked endpoint's plain quality and delivery options.
+// Never rewrite signed CDN URLs, explicit save links or other playback paths.
+function douyinHD(url:string){
+  const u=new URL(url), q=u.searchParams
+  if(u.hostname!=='aweme.snssdk.com'||u.pathname!=='/aweme/v1/playwm/'||u.hash||
+    q.getAll('line').length>1||q.getAll('ratio').length!==1||q.get('ratio')!=='720p'||
+    q.getAll('video_id').length!==1||!q.get('video_id')||
+    [...q.keys()].some(k=>!['video_id','ratio','line','logo_name'].includes(k)))return url
+  return url.replace(/([?&]ratio=)720p(?=&|$)/,(_,prefix)=>prefix+'1080p')
+}
+async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,economy:boolean,prepare?:Prepare):Promise<Media> {
   const d=await dyItem(ep.id,read)
   if(!ownerMatches(c,d.author?.nickname,d.author?.sec_uid))throw Error('视频与当前栏目作者不一致')
-  if(download && (d.prevent_download || d.status?.allow_download===false || d.video_control?.allow_download===false || d.video?.prevent_download || d.allow_download===false))
+  const blocked=[d.status?.allow_download,d.video_control?.allow_download,d.allow_download,d.video?.allow_download]
+    .some(value=>value===false||value===0||value==='0'||value==='false')
+  if(download && (d.prevent_download || d.video?.prevent_download || blocked))
     throw Error('该作品未开放保存')
   const v=d.video
-  // Preserve original public share URLs, including the watermark.
-  const url=(download && v?.download_addr?.url_list?.[0]) || v?.play_addr?.url_list?.[0]
-  if(!url)throw Error('未找到可播放视频')
-  return {site:'douyin',kind:'mp4',url:official(url,'douyin'),portrait:v.height>v.width}
+  const save=download&&v?.download_addr?.url_list?.[0]
+  const raw=save||v?.play_addr?.url_list?.[0]
+  if(!raw)throw Error('未找到可播放视频')
+  const original:Media={site:'douyin',kind:'mp4',url:official(raw,'douyin'),portrait:v.height>v.width}
+  if(save)return original
+  const high=douyinHD(original.url)
+  if(high===original.url)return original
+  // For a source already at or below 720p the alternate rendition can be smaller.
+  const small=v.width>0&&v.height>0&&Math.max(v.width,v.height)<=1280&&Math.min(v.width,v.height)<=720
+  for(const url of economy||small?[original.url]:[high,original.url]){
+    if(!prepare)return {...original,url}
+    try{
+      let final=await prepare(ep.id,{...original,url})
+      // A blank result specifically means an unsupported redirect. Ask the official
+      // service for its other delivery line, keeping the exact same video and watermark.
+      if(!final){
+        const alternate=url.replace(/([?&])line=0(?=&|$)/,'$1line=1')
+        if(alternate!==url)final=await prepare(ep.id,{...original,url:alternate})
+      }
+      if(final)return {...original,url:checkUrl(final,'douyin')}
+    }catch(err){
+      // The HD variant may be absent. Do not retry denials or verification prompts.
+      if(url!==high||!/节目已下架或链接失效|(?:来源暂不可用|节目暂时不可用)（(?:400|404|50[234])）/.test(String(err)))throw err
+    }
+  }
+  throw Error('该作品暂时没有可用的公开线路，请稍后重试')
 }
 export async function cctvItem(link:string, read:ReadPage) {
   if(!/^\d{4}\/\d{2}\/\d{2}\/VIDE[a-zA-Z0-9]+\.shtml$/.test(link))throw Error('无效的央视视频链接')
@@ -197,7 +231,7 @@ export async function resolveMedia(s:Selection, download:boolean, read:ReadPage,
     throw Error('视频与当前栏目作者不一致')
   switch(c.source||c.site) {
     case 'bili': return bili(s.episode,download,read,economy,prepare)
-    case 'douyin': return douyin(c,s.episode,download,read)
+    case 'douyin': return douyin(c,s.episode,download,read,economy,prepare)
     case 'cctv': return cctv(s.episode,download,read)
     default: throw Error('此栏目暂未接入')
   }

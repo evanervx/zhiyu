@@ -44,6 +44,9 @@ export interface Job {
   state: 'queued' | 'running' | 'paused' | 'failed' | 'done' | 'missing'
   total: number
   bytes: number
+  restarted?: boolean
+  completedSegments?: number
+  totalSegments?: number
   volume: string
   error?: string
   stamp: number
@@ -78,6 +81,7 @@ export interface Calls {
   storage: [undefined, StoreInfo]
   choose: [undefined, StoreInfo]
   jobs: [undefined, Job[]]
+  transferProgress: [undefined, Job[]]
   text: [{url: string}, string]
   expand: [{url: string}, string]
   prepare: [{id:string;media:Media}, string]
@@ -85,6 +89,7 @@ export interface Calls {
   download: [{id:string; media: Media; volume: string}, void]
   pause: [{id: string}, void]
   remove: [{id:string}, void]
+  playerFullscreen: [{full:boolean}, boolean]
   closePlayer: [undefined, void]
   exit: [undefined, void]
 }

@@ -164,6 +164,7 @@ class MainActivity:Activity(){
                             return@execute
                         }
                         "jobs" -> Transfers.list(c)
+                        "transferProgress" -> Transfers.progress()
                         "storage" -> Storage.info(c)
                         "choose" -> {runOnUiThread{picker(id)};return@execute}
                         "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
