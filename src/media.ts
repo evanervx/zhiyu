@@ -51,7 +51,8 @@ export function recommendable(id:string,title:string,exclusive=false){
   return !!title&&!omitFromSuggestions.has(id)&&!/付费专享|大会员|充电专属|充值专属|会员专享|小便池|便便|吸毒|毒品上瘾|缴费观看|抢购|偷偷看|怎么赚钱|商业变现|拼团|抽奖|开售|直播预告|粉丝福利|限时福利|生殖器|强奸|性侵|性骚扰|嫖娼|成人用品|性爱|自慰|开车福利/.test(title)
 }
 export function checkedImage(s?:string){
-  const url=(s||'').replace(/^http:/,'https:').replace(/^\/\//,'https://').split('@')[0]
+  if(typeof s!=='string')return
+  const url=s.replace(/^http:/,'https:').replace(/^\/\//,'https://').split('@')[0]
   return /^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\/bfs\/[\w./-]+$/.test(url)?url:undefined
 }
 export function durationLabel(sec:number){
@@ -73,6 +74,14 @@ export function biliParts(ep:Episode,parts:BiliChapter[]):Episode[]{
       series:parts.length>1?group:ep.series,number:parts.length>1?i+1:undefined,duration:durationLabel(part.secs),
       image:i?checkedImage(part.image)||ep.image:ep.image||checkedImage(part.image)}
   })
+}
+// A profile can include posts published by another UP. A title, a badge or a
+// recommendation is not evidence of participation. Verify on each new play.
+export function biliAttribution(item:Data,publisher:string,participant?:string){
+  if(!/^[1-9]\d{0,16}$/.test(publisher)||String(item.owner?.mid)!==publisher)return false
+  if(!participant)return true
+  return participant!==publisher&&/^[1-9]\d{0,16}$/.test(participant)&&Array.isArray(item.staff)&&
+    item.staff.some((v:Data)=>String(v?.mid)===participant)
 }
 export function fromBiliView(d:Data){
   return biliParts({id:d.bvid,title:d.title,...(isExclusive(d)?{exclusive:true}:{}),owner:String(d.owner?.mid),...biliStats(d),duration:durationLabel(d.duration),image:checkedImage(d.pic)},
@@ -123,6 +132,7 @@ function biliLevels(play:Data,requested:number,cid:string,duration:number){
 async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare,high?:HighSource,member?:ReadPage,fromMenu=false):Promise<Media> {
   const [bvid,suffix]=ep.id.split('_p')
   let d=await biliItem(bvid,read)
+  if(ep.collaborator&&!biliAttribution(d,ep.owner||'',ep.collaborator))throw Error('未能核对此投稿的合作名单，已停止')
   const exclusive=isExclusive(d)||!!ep.exclusive
   if(exclusive){
     if(download)throw Error(powerOnline)
@@ -130,7 +140,7 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
     // A local flag, a stored URL or a guest response can never grant access.
     // Check again with a non-fallback reader on each play and each switch.
     const signed=await biliItem(bvid,member)
-    if(!fullAccess(signed)||!ep.owner||String(signed.owner?.mid)!==ep.owner||
+    if(!fullAccess(signed)||!ep.owner||!biliAttribution(signed,ep.owner,ep.collaborator)||
       String(d.owner?.mid)!==ep.owner||String(signed.cid)!==String(d.cid))throw Error(powerRequired)
     d=signed
     read=member
@@ -390,7 +400,8 @@ async function cctv(ep:Episode, download:boolean, read:ReadPage,quality?:Quality
 export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, streaming?:Quality, prepare?:Prepare, high?:HighSource, inspect?:DouyinProbe, member?:ReadPage, extra?:ExtraSources, fromMenu=false):Promise<Media>{
   const c=s.channel
   if(c.pending)throw Error(c.pending)
-  if(c.owner&&c.owner!==s.episode.owner||s.episode.profile&&c.profile!==s.episode.profile)
+  const author=s.episode.collaborator||s.episode.owner
+  if(c.owner&&c.owner!==author||s.episode.collaborator&&(!c.owner||!s.episode.owner)||s.episode.profile&&c.profile!==s.episode.profile)
     throw Error('视频与当前栏目作者不一致')
   // The transfer queue always resolves the highest supported source, including on resume.
   const quality=download||!streamKey(streaming)?'high':streaming

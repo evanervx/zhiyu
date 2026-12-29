@@ -88,13 +88,20 @@ export function groupSources(roots:Channel[],peers:Peers,manual:LinkMap,selected
 
 // The primary ID owns directory edits and favourites. Each source owns its
 // rows, counters, history and downloads. Never link episodes by array index.
-export function programmeIndex(sources:Sources,base:Record<string,Episode[]>,extras:Record<string,Episode[]>){
+export function programmeIndex(sources:Sources,base:Record<string,Episode[]>,extras:Record<string,Episode[]>,age=0){
+  // A second catalogue must not lower the family age limit of a known publisher.
+  const older=new Set<string>()
+  if(age)for(const c of sources.all.values())if(c.owner&&c.age>age)older.add(c.owner)
   const rows:Record<string,Episode[]>={}
   const episodes:Record<string,Episode[]>={}
   const selections:Record<string,Selection>={}
   for(const [id,channel] of sources.all){
-    const list=rows[id]=[...(extras[id]||[]),...(base[id]||[])]
-    for(const episode of list)selections[episode.id]={channel,episode}
+    const added=extras[id]||[]
+    const allowed=older.size?added.filter(e=>!e.collaborator||!e.owner||!older.has(e.owner)):added
+    const list=rows[id]=[...allowed,...(base[id]||[])]
+    // A shared BV keeps one history and download. Prefer its original
+    // publisher for global results, while both profiles keep their own rows.
+    for(const episode of list)if(!episode.collaborator||!selections[episode.id])selections[episode.id]={channel,episode}
   }
   for(const c of sources.channels)episodes[c.id]=rows[sourceId(c)]
   return {rows,episodes,selections}

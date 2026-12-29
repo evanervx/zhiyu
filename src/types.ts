@@ -24,6 +24,9 @@ export interface Episode extends VideoStats {
   id: string
   title: string
   owner?: string
+  /** A verified participant's UID. The publisher remains the actual owner. */
+  collaborator?: string
+  publisher?: string
   profile?: string
   cid?: string
   series?: string

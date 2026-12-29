@@ -8,6 +8,7 @@ import {durationLabel, parseJson} from './media'
 import type {Directory} from './directory'
 import {identify,readDirectory} from './directory'
 import {galleryImages,reconcile} from './listing'
+import {validMarks,type UploadMarks} from './uploads'
 import {call,read} from './bridge'
 import {isQuality} from './playback'
 import type { Channel, Episode, Progress, Site, Topic, Quality } from './types'
@@ -44,12 +45,13 @@ export interface Prefs extends Directory {
   history:Record<string,Progress>
   extras:Record<string,Episode[]>
   references:Record<string,number>
+  uploadMarks:UploadMarks
   chosen:string[]
   onlyChosen:boolean
   streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,streaming:'high'}
+  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},uploadMarks:{},chosen:[],onlyChosen:false,streaming:'high'}
   try {
     const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
     // The obsolete download preference must not change playback defaults on upgrade.
@@ -58,7 +60,9 @@ export function preferences():Prefs{
     const roots=[...channels,...prefs.added]
     prefs.links=validLinks(saved?.links,roots,peers,prefs.removed)
     prefs.selected=saved?.selected&&typeof saved.selected==='object'&&!Array.isArray(saved.selected)?saved.selected:{}
-    prefs.extras=reconcile([...roots,...companionRecords.filter(c=>!roots.some(r=>r.id===c.id))],programs,prefs.extras)
+    const records=[...roots,...companionRecords.filter(c=>!roots.some(r=>r.id===c.id))]
+    prefs.extras=reconcile(records,programs,prefs.extras)
+    prefs.uploadMarks=validMarks(saved?.uploadMarks,records)
     return prefs
   }catch{return defaults}
 }

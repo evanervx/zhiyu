@@ -1,12 +1,13 @@
 import {accessIndex,biliRemoved,isExclusive,unavailable,type Availability} from './access'
 import baseline from './video-info.json'
-import {biliItem,dyItem,ownerMatches,parseJson,shareItem} from './media'
+import {biliAttribution,biliItem,dyItem,ownerMatches,parseJson,shareItem} from './media'
 import {postID} from './uploads'
 import {biliStats,cctvStats,cleanStats,douyinStats,dayOf} from './statistics'
 import type {VideoStats} from './statistics'
 import type {Episode,Selection} from './types'
 import type {ReadPage} from './media'
 import {read} from './bridge'
+import {cacheExclusive} from './pictures'
 
 const bundled=baseline as Record<string,VideoStats>
 const name='zhiyu-metrics-1'
@@ -83,7 +84,7 @@ export function updateStats(rows:Episode[]){
 function statsFrom(s:Selection,item:Record<string,any>){
   const {channel:c,episode:e}=s
   const id=postID(e.id)
-  if(c.owner&&item.bvid===id&&String(item.owner?.mid)===c.owner)return biliStats(item)
+  if(c.owner&&item.bvid===id&&c.owner===(e.collaborator||e.owner)&&biliAttribution(item,e.owner||'',e.collaborator))return biliStats(item)
   if(c.profile&&String(item.aweme_id)===id&&ownerMatches(c,item.author?.nickname,item.author?.sec_uid))return douyinStats(item)
   throw Error('节目或作者与当前栏目不符，保留原有资料')
 }
@@ -118,7 +119,9 @@ export function trackVideo(s:Selection,reader:ReadPage,observeStats=true):ReadPa
           data=statsFrom(s,j.data)
           // Keep an explicit catalogue lock when a stats response omits it,
           // consistent with the playback and download permission checks.
-          rememberAccess(e,e.exclusive||isExclusive(j.data)?'power':'available')
+          const exclusive=e.exclusive||isExclusive(j.data)
+          rememberAccess(e,exclusive?'power':'available')
+          if(exclusive)cacheExclusive([{...e,exclusive:true,image:e.image||j.data.pic}])
         }
       }else if(s.channel.profile&&url==='https://www.iesdouyin.com/share/video/'+e.id+'/'){
         const item=shareItem(text,e.id)

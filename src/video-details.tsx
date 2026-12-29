@@ -76,6 +76,7 @@ export function VideoDetails({item,close,platform}:{item:Selection;close:()=>voi
       <div className="totals">{totals.map(([Icon,label,value])=><div key={label}><small><Icon/>{label}</small>
         <strong>{value==null?site==='cctv'||site==='douyin'&&label==='播放'?'未提供':'暂无数据':value.toLocaleString('zh-CN')}</strong></div>)}</div>
       <div className="info-notes">
+        {e.collaborator&&<span>合作投稿 · {e.publisher||'原作者'} 发布，{c.name} 参与创作</span>}
         {state==='power'&&<span>充电专属 · 播放时核对当前 B 站账号对本集的观看权限，暂不支持下载。</span>}
         {state==='gone'&&<span>平台已下架此作品。已下载的文件仍可离线观看。</span>}
         {whole&&<span>多分集共用整条投稿的发布时间与统计数据。</span>}

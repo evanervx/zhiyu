@@ -169,3 +169,13 @@ html[data-device=tv] .hero-body,html[data-device=tv] .description .hero-body{wid
   html[data-device=mobile]:root .hero .pager{bottom:.9rem}
   html[data-device=mobile]:root .hero .backdrop .art-frame{height:calc(85.47% - var(--nav) - 4.85rem)}
 }
+
+.scan-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:-.5rem 0 1rem;padding:.62rem .9rem;border-radius:var(--radius);background:#ffffff09;font-size:.86rem;line-height:1.55;color:#c1cede;font-variant-numeric:tabular-nums}
+.scan-line>span{min-width:0;overflow-wrap:anywhere}
+.scan-line i{display:inline-block;width:.54em;height:.54em;border-radius:50%;background:currentColor;margin:0 .65em .09em 0}
+.scan-line.running{color:var(--gold);background:#fbc3780e}
+.scan-line button{font-size:inherit;color:var(--gold)}
+@media(prefers-reduced-motion:no-preference){
+  .scan-line.running i{animation:scan-pulse 1.6s ease-in-out infinite}
+}
+@keyframes scan-pulse{50%{opacity:.35}}

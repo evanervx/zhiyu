@@ -6,6 +6,7 @@ import {AvailabilityLabel,PageStats,VideoLine,useAvailability} from './video-det
 import {target} from './bridge'
 import {accessRevision,statusFor,subscribeStats} from './video-data'
 import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs,channels} from './catalog'
+import type {UploadDisplay} from './use-uploads'
 import {postCount} from './uploads'
 import {siteOf,siteShort,sitesOf,sourceText} from './sources'
 import {rememberPicture, storedPicture} from './pictures'
@@ -42,6 +43,7 @@ function Like({on,toggle}:{on:boolean;toggle:Action}){
 export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boolean}){
   const info=artwork[id]
   const original=ep&&ep.id!==info?.post?thumb(ep):art(id)
+  const exclusive=useAvailability(ep)==='power'||!!ep?.exclusive
   const [failed,fail]=useState('')
   const [narrow,setNarrow]=useState(false)
   const frame=useRef<HTMLDivElement>(null)
@@ -49,11 +51,11 @@ export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boole
   const local=ep&&saved?.id===ep.id?saved.src:undefined
   const image=local&&local!==failed?local:original&&original!==failed?original:undefined
   useEffect(()=>{
-    if(!ep||original?.startsWith('covers/')||original&&navigator.onLine&&failed!==original)return
+    if(!ep||original?.startsWith('covers/')||!exclusive&&original&&navigator.onLine&&failed!==original)return
     let active=true
-    storedPicture(ep.id).then(src=>{if(active&&src)setSaved({id:ep.id,src})})
+    storedPicture(ep.id,exclusive).then(src=>{if(active&&src)setSaved({id:ep.id,src})})
     return ()=>{active=false}
-  },[ep?.id,failed,original])
+  },[ep?.id,failed,original,exclusive])
   const scaled=image&&!large&&/^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\//.test(image)?image+'@480w.webp':image
   const src=scaled===failed?image:scaled
   // Keep the foreground exactly the shape of the original, including after a rotation.
@@ -74,6 +76,7 @@ export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boole
       if(large)sizeArt()
       else setNarrow(e.currentTarget.naturalWidth/e.currentTarget.naturalHeight<1.74)
       if(ep?.profile&&!ep.image&&!local)void rememberPicture(ep.id,original)
+      if(ep&&exclusive&&!local&&original?.startsWith('https:'))void rememberPicture(ep.id,original,true)
     }} onError={()=>fail(src)}/>
   return <>
     {(large||narrow)&&<img alt="" className="tint" src={src} loading={large?'eager':'lazy'} referrerPolicy="no-referrer"/>}
@@ -203,9 +206,16 @@ export function StatusIcon({job}:{job?:Job}){
   return <ArrowDownToLine/>
 }
 const powerGroup='\0exclusive'
-const groupName=(name:string)=>name===powerGroup?'充电专属':name||'全部节目'
-export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
-  c:Channel;e?:Episode;episodes:Episode[];reference?:number;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
+const sharedGroup='\0shared'
+const groupName=(name:string)=>name===powerGroup?'充电专属':name===sharedGroup?'合作投稿':name||'全部节目'
+function ScanLine({task}:{task:UploadDisplay}){
+  return <div className={'scan-line'+(task.active?' running':'')}>
+    <span aria-live="polite"><i/>{task.pages>0&&'已读 '+task.pages+' 页 · '}{task.label}</span>
+    {!task.active&&task.pages>0&&<button className="link" data-key="restart-scan" onClick={task.restart}>从头读取</button>}
+  </div>
+}
+export function Info({c,e:initial,episodes,reference,updating,switchSite,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
+  c:Channel;e?:Episode;episodes:Episode[];reference?:number;updating?:UploadDisplay;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
   download:(ep:Episode)=>void;details:(ep:Episode)=>void;fill:(rows:Episode[])=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
   history:Record<string,Progress>;choose:Action;chosen:boolean;ageAllowed:boolean
 }){
@@ -219,21 +229,24 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
   const [explain,showExplanation]=useState(false)
   const [searching,searchIn]=useState(false)
   const count=useMemo(()=>postCount(episodes),[episodes])
+  const sharedCount=useMemo(()=>postCount(episodes.filter(e=>e.collaborator)),[episodes])
   const revision=useSyncExternalStore(subscribeStats,accessRevision)
   const groups=useMemo(()=>{
     const counts=new Map<string,number>()
     for(const ep of episodes)if(ep.series)counts.set(ep.series,(counts.get(ep.series)||0)+1)
     const rows=[...counts].filter(([,n])=>n>1)
+    const shared=episodes.filter(ep=>ep.collaborator).length
+    if(shared)rows.unshift([sharedGroup,shared])
     const powered=episodes.filter(ep=>statusFor(ep)==='power').length
     if(powered)rows.unshift([powerGroup,powered])
     return rows
   },[episodes,revision])
   useEffect(()=>{
-    if(group===powerGroup&&groups[0]?.[0]!==powerGroup){selectGroup('');change(0)}
+    if((group===powerGroup||group===sharedGroup)&&!groups.some(([name])=>name===group)){selectGroup('');change(0)}
   },[groups,group])
   const q=filter.trim().toLowerCase()
   const shown=useMemo(()=>{
-    const list=episodes.filter(ep=>(!group||(group===powerGroup?statusFor(ep)==='power':ep.series===group))&&(!q||[ep.title,ep.series].join(' ').toLowerCase().includes(q)))
+    const list=episodes.filter(ep=>(!group||(group===powerGroup?statusFor(ep)==='power':group===sharedGroup?!!ep.collaborator:ep.series===group))&&(!q||[ep.title,ep.series].join(' ').toLowerCase().includes(q)))
     if(group&&group!==powerGroup&&c.profile)list.sort((a,b)=>(a.number||0)-(b.number||0))
     return list
   },[episodes,group,q,c.profile,revision])
@@ -241,6 +254,8 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
   const pages=Math.ceil(shown.length/size)
   useEffect(()=>{if(batch>0&&batch>=pages)change(Math.max(0,pages-1))},[pages,batch])
   const site=c.source||c.site
+  const updateLabel=updating?updating.active?'暂停读取':'继续读取':album?'更新合集':c.profile?'更新作品':'查找更新'
+  const updateIcon=updating?.active?<Pause/>:<RefreshCw/>
   const total=reference||(c.origin?c.reference:artwork[c.id]?.reference)
   const selector=c.peer&&ageAllowed&&<div className="site-switch" role="group" aria-label="切换平台">
     {sitesOf(c).map(key=><button key={key} data-key={'site-'+key} aria-pressed={key===site} aria-label={(key===site?'当前平台，':'切换到')+siteShort[key]}
@@ -313,7 +328,7 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
             <StatusIcon job={job}/>{jobLabel(job)}{job?.state==='running'&&transferPercent(job)!==undefined?' '+transferPercent(job)+'%':''}
           </button>}
           <Like on={favorite} toggle={toggle}/>{selector}
-        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||'还没有作品'}</span>{ageAllowed&&!c.pending&&<>{c.profile&&<button className="action primary" data-key="refresh" onClick={()=>refresh()}><RefreshCw/>更新作品</button>}<button className="action glass" onClick={addLink}><Link2/>添加节目</button></>}<Like on={favorite} toggle={toggle}/>{selector}</div>}
+        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||updating?.label||'还没有作品'}</span>{ageAllowed&&!c.pending&&<>{(c.owner||c.profile)&&<button className="action primary" data-key="refresh" onClick={updating?.toggle||(()=>refresh())}>{updateIcon}{updateLabel}</button>}<button className="action glass" onClick={addLink}><Link2/>添加节目</button></>}<Like on={favorite} toggle={toggle}/>{selector}</div>}
       </div>
     </section>
     {e&&ageAllowed?<section className="listing">
@@ -321,7 +336,7 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
         <h2>选集</h2>
         <div className="toolbar minor">
           <button data-key="pick" className={'link '+(chosen?'gold':'')} onClick={choose}><Star fill={chosen?'currentColor':'none'}/>{chosen?'已精选':'加入精选'}</button>
-          {(site!=='cctv'||artwork[c.id])&&<button className="link" data-key="refresh" onClick={()=>refresh(album)}><RefreshCw/>{album?'更新合集':c.profile?'更新作品':'查找更新'}</button>}
+          {(site!=='cctv'||artwork[c.id])&&<button className="link" data-key="refresh" onClick={updating?.toggle||(()=>refresh(album))}>{updateIcon}{updateLabel}</button>}
           <button className="link" data-key="add" onClick={addLink}><Link2/>添加节目</button>
         </div>
       </div>
@@ -333,8 +348,9 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
         </button>
         <button className="link" data-key="channel-search" onClick={searchToggle} aria-expanded={searching}>{searching?<><X/>关闭</>:<><Search/>搜本栏</>}</button>
       </div>
+      {updating&&<ScanLine task={updating}/>}
       {explain&&<p className="explain">{site==='cctv'?'按央视公开节目单收录，按集计数。':
-        c.owner?'主页统计来自作者资料。这里只计入作者本人发布、已核对并通过筛选的投稿。多分集投稿只计一次。平台返回的充电专属会单独标明，其他作者发布的合作稿可能不在列表中。':
+        c.owner?'主页统计来自作者资料。已收录包括本人发布和创作名单中核实的合作投稿。多分集投稿只计一次。平台没有返回、未通过筛选或无法核实的投稿不计入新增。上次收录的节目会保留。':
         '主页作品数可能包含图文和登录后可见的内容。点「更新作品」可在应用内补充主页作品。选中某个合集后，点「更新合集」可补充该合集的分集。'} 播放和下载以平台当次开放的权限为准。</p>}
       {searching&&<label className="input channel-input"><Search/><input type="search" data-key="channel-input" aria-label="搜本栏" placeholder={'搜索'+c.name+'的节目或合集'} value={filter} maxLength={80}
         onClick={()=>tv&&window.ZhiyuAndroid?.keyboard?.()} onKeyDown={event=>{if(event.key==='Enter'&&shown[0]){event.preventDefault();focusKey('episode-'+shown[0].id)?.scrollIntoView({block:'nearest'})}}}
@@ -346,7 +362,7 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
               const item=event.currentTarget
               if(expanded)requestAnimationFrame(()=>item.scrollIntoView({block:'nearest',inline:'center'}))
               selectGroup(name);change(0);expand(false)
-            }}><span>{groupName(name)}{name&&<small className="series-count">{num} 集</small>}</span></button>)}
+            }}><span>{groupName(name)}{name&&<small className="series-count">{name===sharedGroup&&num!==sharedCount?sharedCount+' 条 · ':''}{num} 集</small>}</span></button>)}
         </div>
         {groups.length>1&&<button className="round" data-key="show-series" aria-label={expanded?'收起合集':'展开全部合集'} aria-expanded={expanded} onClick={()=>expand(!expanded)}><ChevronDown/></button>}
       </div>}
@@ -364,7 +380,7 @@ export function Info({c,e:initial,episodes,reference,switchSite,favorite,toggle,
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
             <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
               <EpisodePic ep={ep} c={c}/>
-              <div><small><AvailabilityLabel ep={ep} local={j?.state==='done'}/>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
+              <div><small><AvailabilityLabel ep={ep} local={j?.state==='done'}/>{ep.collaborator?'合作投稿':!c.owner&&episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
                 {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
               </div>
             </button>

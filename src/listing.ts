@@ -54,11 +54,15 @@ export function reconcile(channels:Channel[],programs:Record<string,Episode[]>,e
   const result:Record<string,Episode[]>={}
   for(const c of channels){
     if(c.pending||!Array.isArray(extras?.[c.id]))continue
+    const inChannel=new Set((programs[c.id]||[]).map(e=>e.id))
     for(const e of extras[c.id]){
-      if(!e||typeof e.id!=='string'||seen.has(e.id)||typeof e.title!=='string'||!e.title.trim())continue
+      if(!e||typeof e.id!=='string'||inChannel.has(e.id)||typeof e.title!=='string'||!e.title.trim())continue
+      if(e.collaborator){
+        if(!c.owner||c.owner!==e.collaborator||typeof e.owner!=='string'||!/^[1-9]\d{0,16}$/.test(e.owner)||e.owner===c.owner)continue
+      }else if(seen.has(e.id))continue
       let image:string|undefined
       if(c.owner){
-        if(c.owner!==e.owner||!/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(e.id))continue
+        if(c.owner!==(e.collaborator||e.owner)||!/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(e.id))continue
         if(e.cid&&!/^\d{1,18}$/.test(e.cid))continue
         image=typeof e.image==='string'?checkedImage(e.image):undefined
       }else if(c.profile){
@@ -67,8 +71,10 @@ export function reconcile(channels:Channel[],programs:Record<string,Episode[]>,e
         if(!/^VIDE[a-zA-Z0-9]{10,60}$/.test(e.id)||!/^\d{4}\/\d{2}\/\d{2}\/VIDE[a-zA-Z0-9]+\.shtml$/.test(e.link||'')||!e.link?.endsWith('/'+e.id+'.shtml'))continue
         image=seriesImage(e.image)
       }else continue
-      seen.add(e.id)
-      ;(result[c.id]||=[]).push({...e,image,profile:c.profile})
+      inChannel.add(e.id)
+      if(!e.collaborator)seen.add(e.id)
+      const publisher=e.collaborator&&typeof e.publisher==='string'?e.publisher.trim().slice(0,60):undefined
+      ;(result[c.id]||=[]).push({...e,image,profile:c.profile,publisher})
     }
   }
   return result

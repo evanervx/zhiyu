@@ -1,8 +1,15 @@
 # 知屿 · 家庭通识影馆
 
-家庭试用版，Windows 和 Android 0.3.11。电视独立联网，下载视频和临时视频仅使用可识别、可写的 U 盘。手机和平板使用本机应用私有目录。Windows 为 x64 便携包，解压后运行「知屿.exe」，本地数据另存到当前用户的应用数据目录。每台设备独立，不需要 NAS、局域网服务器或平台客户端。
+家庭试用版，Windows 和 Android 0.3.12。电视独立联网，下载视频和临时视频仅使用可识别、可写的 U 盘。手机和平板使用本机应用私有目录。Windows 为 x64 便携包，解压后运行「知屿.exe」，本地数据另存到当前用户的应用数据目录。每台设备独立，不需要 NAS、局域网服务器或平台客户端。
 
 使用方法见 [使用说明](使用说明.txt)。仓库不含节目视频、用户凭据或发布签名。安装目录、隐藏构建目录和签名材料不应随源码压缩包分发。
+
+## 0.3.12 投稿目录和充电封面
+
+- 新建 B 站频道后复用首屏，按平台分页标记在后台依次读取。选集页可暂停、继续或从头读取。每页确认后把分集和下一页位置一起保存。旧版手动添加的频道在第一次联网进入相应的 B 站选集时自动补读，启动时不会扫描全库。没有返回的旧节目仍保留。
+- 其他作者发布的合作投稿须核实 BV、原发布者和创作名单，继续执行推荐和权限筛选。合作投稿在参与者栏目有独立筛选入口，实际播放和下载仍核验原作者、创作名单、分集和权限。已知原发布者的家庭年龄限制同样生效。
+- 32 张内置充电封面随应用提供。新收录的充电视频可缓存平台公开的 480 像素宽封面，独立于缩略图常规缓存。最多 256 张，单张最多 192 KiB。加载失败时可在下次联网进入栏目时重试。缓存不含视频或授权。
+- 新增 `tests/updates.test.mjs` 和 `tests/upload-ui.mjs`。后者使用临时浏览器会话和本地接口样本，检查新建、升级、翻页、断网重开、图片解码、合作筛选和下载记录。
 
 ## 0.3.11 平台切换和播放权限
 
@@ -69,8 +76,8 @@
 | --- | --- |
 | `src/app.tsx`、`views.tsx`、`focus.ts`、`style.css`、`adaptive.css`、`collection.css` | 首页、选集、查找、收藏、下载、设置、遥控器焦点和跨屏布局 |
 | `src/channels.json`、`programs.json`、`artwork.json`、`catalog.ts`、`catalog-sources.json`、`exclusive-programs.json` | 58 个栏目，54 个有节目。作者标识、分集、原图和统计来源 |
-| `src/uploads.ts`、`listing.ts`、`author-page.js`、`profile.tsx` | 投稿翻页、去重、同作者校验、节目单和抖音页面 |
-| `src/pictures.ts` | 原图缩略图缓存，限 96 张，单张上限 192 KiB，仅保存能解码的图片，不保存临时网址 |
+| `src/uploads.ts`、`use-uploads.ts`、`listing.ts`、`author-page.js`、`profile.tsx` | 投稿翻页、去重、同作者校验、节目单和抖音页面 |
+| `src/pictures.ts` | 原图缩略图缓存，常规 96 张、充电 256 张，单张上限 192 KiB，仅保存能解码的图片，不保存临时网址 |
 | `src/manager.tsx`、`src/manager.css`、`src/directory.ts` | 频道管理、身份核对、修改和恢复 |
 | `src/media.ts`、`src/playback.ts`、`src/access.ts`、`src/web-levels.ts` | 公开元数据、作者匹配、访问限制、视频地址、点播清单校验。动态媒体地址在使用时获取 |
 | `android/app/src/main` | Kotlin、WebView、Media3、存储授权、下载服务及离线播放。电视和移动版共用业务逻辑 |
@@ -93,6 +100,7 @@ npm.cmd run test:ui
 node tests/layout.mjs
 node tests/catalog-pages.mjs
 node tests/platform-switch.mjs
+node tests/upload-ui.mjs
 npm.cmd run dev
 ```
 
@@ -107,7 +115,7 @@ npm.cmd run dev
 ```powershell
 npm.cmd run build
 npm.cmd run pack:win
-$env:ZHIYU_EXE = (Resolve-Path 'release/0.3.11/知屿-Windows-x64/知屿.exe').Path
+$env:ZHIYU_EXE = (Resolve-Path 'release/0.3.12/知屿-Windows-x64/知屿.exe').Path
 npm.cmd run test:windows
 node tests/windows-accounts.mjs
 node tests/pack-webview.mjs

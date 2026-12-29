@@ -112,7 +112,7 @@ export function ChannelEditor({entry,save,close,restore}:{entry:Editing;save:(v:
         <div className="edit-origin">
           <div className="thumb">{art(c.id)||preview?<Original id={c.id} ep={preview}/>:<Film/>}</div>
           <div><b>{c.peer?sourceText(c):labels[c.source||c.site]}{restore.name?' · '+restore.name:''}</b>
-            <small>{entry.draft?(entry.draft.parts.length?'本次加入 '+entry.draft.parts.length+' 集，可在频道中继续添加':'保存后打开频道，点「更新作品」读取主页'):'修改仅在本机生效，原片源保持不变'}</small></div>
+            <small>{entry.draft?(c.owner?'保存后自动读取全部投稿，可边看边收录':entry.draft.parts.length?'本次加入 '+entry.draft.parts.length+' 集，可在频道中继续添加':'保存后打开频道，点「更新作品」读取主页'):'修改仅在本机生效，原片源保持不变'}</small></div>
         </div>
         <label>频道名称<input data-key="edit-name" aria-label="频道名称" maxLength={60} value={name} placeholder="给这个频道起个名字" onClick={keyboard} onChange={e=>{setName(e.target.value);setError('')}}/></label>
         <label>简介<textarea rows={2} data-key="edit-desc" aria-label="简介" maxLength={180} value={desc} placeholder="可选，写下频道的主要内容" onClick={keyboard} onChange={e=>setDesc(e.target.value)}/></label>

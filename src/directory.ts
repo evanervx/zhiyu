@@ -2,12 +2,12 @@ import type {Channel,Episode,Topic} from './types.ts'
 import type {ReadPage} from './media.ts'
 import {biliItem, cctvItem, dyItem, fromBiliView, durationLabel, parseJson} from './media.ts'
 import {galleryImages,validThumb} from './listing.ts'
-import {pageAddress,readPage} from './uploads.ts'
+import {pageAddress,readPage,type FirstPage} from './uploads.ts'
 import {douyinStats} from './statistics.ts'
 
 export type ChannelFields=Pick<Channel,'name'|'age'|'topics'|'desc'|'style'>
 export type Directory={added:Channel[];edits:Record<string,ChannelFields>;removed:string[]}
-export type ImportResult={channel:Channel;parts:Episode[];episode?:Episode;isNew:boolean}
+export type ImportResult={channel:Channel;parts:Episode[];episode?:Episode;isNew:boolean;first?:FirstPage}
 const profileId=/^MS4w[\w-]{20,160}$/
 const mid=/^[1-9]\d{0,16}$/
 const validVideo=/^VIDE[a-zA-Z0-9]{10,60}$/
@@ -73,12 +73,16 @@ export async function identify(input:string,channels:Channel[],read:ReadPage,exp
     if(!owner||!mid.test(owner))throw Error('请提供完整的 B 站作者主页')
     const known=channels.find(c=>c.site==='bili'&&c.owner===owner)
     if(known)return {channel:known,parts:[],isNew:false}
-    const card=parseJson(await read('https://api.bilibili.com/x/web-interface/card?mid='+owner))?.data?.card
-    if(String(card?.mid)!==owner||!clean(card?.name,60))throw Error('无法核对该作者，请改用一条公开视频链接')
+    const profile=parseJson(await read('https://api.bilibili.com/x/web-interface/card?mid='+owner))
+    const card=profile.data?.card
+    if(profile.code!==0||String(card?.mid)!==owner||!clean(card?.name,60))throw Error('无法核对该作者，请改用一条公开视频链接')
     const channel:Channel={...suggestion(card.name),id:'user-b-'+owner,site:'bili',owner}
-    const parts=readPage(await read(pageAddress(owner)),owner).rows
-    if(!parts.length)throw Error('未找到可收录的公开作品，请改用一条视频链接')
-    return {channel,parts,episode:parts[0],isNew:true}
+    const batch=readPage(await read(pageAddress(owner)),owner)
+    const parts=batch.rows
+    if(!parts.length&&!batch.next&&!batch.candidates.length)throw Error('未找到可收录的公开作品，请改用一条视频链接')
+    const n=profile.data.archive_count
+    const reference=Number.isSafeInteger(n)&&n>0?n:undefined
+    return {channel,parts,episode:parts[0],isNew:true,first:{batch,reference}}
   }
   if(['www.bilibili.com','m.bilibili.com','bilibili.com'].includes(h)){
     const id=/\/video\/(BV[a-zA-Z0-9]{10})(?:\/|$)/.exec(u.pathname)?.[1]||u.searchParams.get('bvid')
