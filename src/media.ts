@@ -1,4 +1,4 @@
-import type { Channel, Episode, Media, Selection, Site } from './types.ts'
+import type { Channel, Episode, Media, Selection, Site, Quality } from './types.ts'
 
 export type ReadPage = (url: string) => Promise<string>
 export type Prepare = (id:string,media:Media)=>Promise<string>
@@ -71,7 +71,7 @@ export function fromBiliView(d:Data){
   return biliParts({id:d.bvid,title:d.title,owner:String(d.owner?.mid),date:d.pubdate,duration:durationLabel(d.duration),image:checkedImage(d.pic)},
     (d.pages||[]).map((p:Data)=>({cid:String(p.cid),title:p.part,secs:p.duration,image:p.first_frame})))
 }
-async function bili(ep:Episode,download:boolean,read:ReadPage,economy:boolean,prepare?:Prepare):Promise<Media> {
+async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare):Promise<Media> {
   const [bvid,suffix]=ep.id.split('_p')
   const d=await biliItem(bvid,read)
   const cid=ep.cid||suffix||String(d.cid)
@@ -82,10 +82,11 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,economy:boolean,pr
   if(download && d.rights.download!==1)throw Error('作者或平台未开放下载')
   // A public address may redirect to a CDN not on the allowlist. Ask the same source
   // for a fresh address in that case only. Rejections and access restrictions propagate.
-  const attempts=prepare?3:1
+  const targets=quality==='low'?[16,16,16]:quality==='medium'?[64,64,16]:[80,64,16]
+  const attempts=prepare?targets.length:1
   let retriedServer=false
   for(let n=0;n<attempts;n++){
-    const res=parseJson(await read('https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn='+(economy?16:[80,64,16][n])+'&fnval=1&platform=html5'))
+    const res=parseJson(await read('https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn='+targets[n]+'&fnval=1&platform=html5'))
     const play=res.data
     if(res.code!==0 || !play || play.is_preview || play.need_vip || play.has_paid===false && play.need_pay || play.drm_type)
       throw Error('本集暂时无法在应用内播放')
@@ -98,7 +99,8 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,economy:boolean,pr
       if(typeof raw!=='string')continue
       let url:string
       try{url=official(raw,'bili')}catch{continue}
-      const candidate:Media={site:'bili',kind:'mp4',url,size:media.size||undefined,portrait:d.dimension?.height>d.dimension?.width}
+      const offered=Array.isArray(play.accept_quality)?[80,64,16].filter(q=>play.accept_quality.includes(q)):undefined
+      const candidate:Media={site:'bili',kind:'mp4',url,offered,size:media.size||undefined,portrait:d.dimension?.height>d.dimension?.width}
       if(!prepare)return candidate
       try{
         const final=await prepare(ep.id,candidate)
@@ -141,15 +143,15 @@ export function ownerMatches(c:Channel, name:string, profile?:string) {
 }
 // Only negotiate the public watermarked endpoint's plain quality and delivery options.
 // Never rewrite signed CDN URLs, explicit save links or other playback paths.
-function douyinHD(url:string){
+function douyinVariant(url:string,ratio:'1080p'|'540p'){
   const u=new URL(url), q=u.searchParams
   if(u.hostname!=='aweme.snssdk.com'||u.pathname!=='/aweme/v1/playwm/'||u.hash||
     q.getAll('line').length>1||q.getAll('ratio').length!==1||q.get('ratio')!=='720p'||
     q.getAll('video_id').length!==1||!q.get('video_id')||
     [...q.keys()].some(k=>!['video_id','ratio','line','logo_name'].includes(k)))return url
-  return url.replace(/([?&]ratio=)720p(?=&|$)/,(_,prefix)=>prefix+'1080p')
+  return url.replace(/([?&]ratio=)720p(?=&|$)/,(_,prefix)=>prefix+ratio)
 }
-async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,economy:boolean,prepare?:Prepare):Promise<Media> {
+async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare):Promise<Media> {
   const d=await dyItem(ep.id,read)
   if(!ownerMatches(c,d.author?.nickname,d.author?.sec_uid))throw Error('视频与当前栏目作者不一致')
   const blocked=[d.status?.allow_download,d.video_control?.allow_download,d.allow_download,d.video?.allow_download]
@@ -162,11 +164,12 @@ async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,econom
   if(!raw)throw Error('未找到可播放视频')
   const original:Media={site:'douyin',kind:'mp4',url:official(raw,'douyin'),portrait:v.height>v.width}
   if(save)return original
-  const high=douyinHD(original.url)
-  if(high===original.url)return original
+  const variant=douyinVariant(original.url,quality==='low'?'540p':'1080p')
+  if(variant===original.url)return {...original,fixedQuality:true}
   // For a source already at or below 720p the alternate rendition can be smaller.
   const small=v.width>0&&v.height>0&&Math.max(v.width,v.height)<=1280&&Math.min(v.width,v.height)<=720
-  for(const url of economy||small?[original.url]:[high,original.url]){
+  const requestVariant=quality==='low'||(quality==='high'&&!small)
+  for(const url of requestVariant?[variant,original.url]:[original.url]){
     if(!prepare)return {...original,url}
     try{
       let final=await prepare(ep.id,{...original,url})
@@ -178,8 +181,8 @@ async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,econom
       }
       if(final)return {...original,url:checkUrl(final,'douyin')}
     }catch(err){
-      // The HD variant may be absent. Do not retry denials or verification prompts.
-      if(url!==high||!/节目已下架或链接失效|(?:来源暂不可用|节目暂时不可用)（(?:400|404|50[234])）/.test(String(err)))throw err
+      // The requested variant may be absent. Do not retry denials or verification prompts.
+      if(url!==variant||!/节目已下架或链接失效|(?:来源暂不可用|节目暂时不可用)（(?:400|404|50[234])）/.test(String(err)))throw err
     }
   }
   throw Error('该作品暂时没有可用的公开线路，请稍后重试')
@@ -194,7 +197,7 @@ export async function cctvItem(link:string, read:ReadPage) {
   if(!d.hls_url)throw Error('央视暂未提供可用的播放清单')
   return d
 }
-export function parseVod(input:string, url:string) {
+export function parseVod(input:string, url:string, quality:Quality='high') {
   if(!input.trimStart().startsWith('#EXTM3U')||/#EXT-X-(?:KEY|SESSION-KEY|MAP|BYTERANGE|DISCONTINUITY|I-FRAMES-ONLY|GAP)\b/.test(input))
     throw Error('该播放清单暂不支持离线保存')
   const lines=input.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
@@ -210,29 +213,42 @@ export function parseVod(input:string, url:string) {
     if(!seconds||seconds<0||seconds>180||!new URL(path).pathname.endsWith('.ts'))throw Error('仅支持完整的点播节目')
     parts.push({url:path,time:seconds})
   }
-  if(variants.length && !parts.length)return {next:variants.sort((a,b)=>b.bw-a.bw)[0].url}
+  if(variants.length && !parts.length){
+    const sorted=variants.sort((a,b)=>b.bw-a.bw)
+    const index=quality==='high'?0:quality==='medium'?Math.floor(sorted.length/2):sorted.length-1
+    return {next:sorted[index].url,fixedQuality:sorted.length===1}
+  }
   if(!parts.length||parts.length>2000||variants.length||!lines.includes('#EXT-X-ENDLIST'))throw Error('暂不支持直播或不完整的分集')
   return {parts}
 }
-async function cctv(ep:Episode, download:boolean, read:ReadPage): Promise<Media> {
+async function cctv(ep:Episode, download:boolean, read:ReadPage,quality?:Quality): Promise<Media> {
   const d=await cctvItem(ep.link||'',read)
   const url=official(d.hls_url,'cctv')
-  if(!download)return {kind:'hls',url,site:'cctv'}
+  if(!download){
+    if(!quality)return {kind:'hls',url,site:'cctv'}
+    const playlist=await read(url)
+    const variants=playlist.match(/^#EXT-X-STREAM-INF:/gm)
+    if(!variants||variants.length===1)return {kind:'hls',url,site:'cctv',fixedQuality:true}
+    const selected=parseVod(playlist,url,quality)
+    return {kind:'hls',url:selected.next||url,site:'cctv'}
+  }
   if(d.allow_download===false || d.forbid_download)throw Error('本集未开放下载')
   let list=parseVod(await read(url),url)
   if(list.next)list=parseVod(await read(list.next),list.next)
   if(!list.parts?.length)throw Error('播放列表暂不支持下载')
   return {kind:'hls',url,site:'cctv',segments:list.parts}
 }
-export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, economy=false, prepare?:Prepare):Promise<Media>{
+export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, preference:Quality|boolean=false, prepare?:Prepare):Promise<Media>{
   const c=s.channel
   if(c.pending)throw Error(c.pending)
   if(c.owner&&c.owner!==s.episode.owner||s.episode.profile&&c.profile!==s.episode.profile)
     throw Error('视频与当前栏目作者不一致')
+  // Existing download preferences keep their original meaning, independent of online playback.
+  const quality=typeof preference==='string'?preference:!preference?'high':c.site==='douyin'?'medium':'low'
   switch(c.source||c.site) {
-    case 'bili': return bili(s.episode,download,read,economy,prepare)
-    case 'douyin': return douyin(c,s.episode,download,read,economy,prepare)
-    case 'cctv': return cctv(s.episode,download,read)
+    case 'bili': return bili(s.episode,download,read,quality,prepare)
+    case 'douyin': return douyin(c,s.episode,download,read,quality,prepare)
+    case 'cctv': return cctv(s.episode,download,read,typeof preference==='string'?quality:undefined)
     default: throw Error('此栏目暂未接入')
   }
 }

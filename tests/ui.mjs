@@ -1,5 +1,6 @@
 import {render,shot} from './screens.mjs'
 import {collectionChecks} from './collection-ui.mjs'
+import {directoryChecks} from './channel-ui.mjs'
 import {chromium} from 'playwright-core'
 import assert from 'node:assert/strict'
 
@@ -97,5 +98,6 @@ async function check(w,h,target){
 try{
   for(const config of [[960,540,'tv'],[640,360,'tv'],[1280,720,'tv'],[412,868,'mobile'],[1024,768,'mobile'],[1366,768,'windows'],[360,740,'mobile']])await check(...config)
   await collectionChecks(browser,errors)
+  await directoryChecks(browser,errors)
   assert.deepEqual(errors,[])
 } finally{await browser.close()}

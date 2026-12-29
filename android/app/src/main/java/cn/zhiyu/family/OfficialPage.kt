@@ -26,7 +26,8 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun open(args:JSONObject){
-        val id=directory.optString(args.optString("channel"))
+        val channel=args.optString("channel")
+        val id=if(channel.startsWith("user-d-"))channel.removePrefix("user-d-")else directory.optString(channel)
         val post=args.optString("video","")
         requireUser(id.matches(Regex("MS4w[\\w-]{20,160}"))&&(post.isEmpty()||post.matches(Regex("[0-9]{16,22}"))),"作品或作者信息无效")
         val url="https://www.douyin.com/"+if(post.isEmpty())"user/"+id else "video/"+post

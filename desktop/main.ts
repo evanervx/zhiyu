@@ -31,10 +31,12 @@ function closePlayer(){
   playing=undefined
 }
 function begin(request:PlayerRequest){
-  closePlayer()
   const {id,media}=request
   if(media)guardMedia(id,media)
   const kind=media?.kind || library.local(id).j.kind
+  // Check availability before retiring the working stream. A rendition change keeps the window.
+  if(playing?.id===id)playing.controller.abort()
+  else closePlayer()
   playing={token:randomUUID(),id,media,files:new Map(),controller:new AbortController()}
   const key=kind==='hls'?'index.m3u8':'main.mp4'
   if(media)playing.files.set(key,media.url)

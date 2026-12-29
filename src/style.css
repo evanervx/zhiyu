@@ -190,8 +190,9 @@ input::placeholder{color:#a0afc3}
 .screen-top,.controls{position:absolute;left:0;right:0;padding:2rem 3vw;transition:opacity .24s}
 .screen-top{display:flex;align-items:center;gap:1rem;top:0;background:linear-gradient(#000c,transparent)}
 .screen-top b{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.screen-top small{margin-left:auto;flex-shrink:0}
-.resolution{flex:none;font-size:.78rem;border:1px solid #ffffff52;border-radius:.4rem;padding:.1rem .54rem;background:#090d144f;font-variant-numeric:tabular-nums}
+.play-time,.resolution{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.play-time{font-size:.9rem}
+.resolution{font-size:.82rem}
 .controls{bottom:0;background:linear-gradient(transparent,#000e)}
 .screen input{display:block;width:100%;accent-color:var(--gold);cursor:pointer}
 .screen.quiet{cursor:none}
@@ -199,6 +200,52 @@ input::placeholder{color:#a0afc3}
 .control-row{gap:1.2rem;margin-top:1rem}
 .control-row button{height:2rem;width:2rem}
 .control-row svg{height:1.5rem;width:1.5rem}
+.scrub{position:relative}
+.screen .scrub input{position:relative;appearance:none;-webkit-appearance:none;background:transparent;height:1.4rem}
+.scrub-track{position:absolute;top:calc(50% - 2.5px);left:6px;right:6px;height:5px;background:#ffffff40;border-radius:5px;overflow:hidden}
+.scrub-track i{position:absolute;inset-block:0;left:0;background:#ffffff87}
+.scrub-track i.played-range{background:var(--gold)}
+.scrub input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 1px #0001}
+.scrub input:hover::-webkit-slider-thumb{box-shadow:0 0 0 5px #f5c17a3d}
+.play-choices{display:flex;align-items:center;gap:.45rem;position:relative;white-space:nowrap;flex:none}
+.control-row .play-choices button,.resolution.fixed{width:auto;gap:.4rem;padding:0 .64rem;border-radius:.6rem;font-size:.86rem;line-height:1.25}
+.play-choices>button,.resolution.fixed{background:#ffffff0f;border:1px solid #ffffff38;display:flex;align-items:center;height:2rem}
+.play-choices>button:hover,.play-choices>button[aria-expanded=true]{background:#ffffff22;border-color:#ffffff6b}
+.play-choices>button[aria-expanded=true],.play-choices .preset,.play-menu button[aria-checked=true]{color:var(--gold)}
+.play-choices .resolution{color:var(--white)}
+.control-row .play-choices svg{width:1.04rem;height:1.04rem}
+.play-choices>button svg:last-child{width:.84rem;opacity:.8}
+.play-menu{position:absolute;z-index:3;bottom:calc(100% + 1.25rem);right:0;min-width:14rem;max-height:calc(100vh - 8.5rem);overflow:auto;padding:.57rem;background:#151e2bf7;border:1px solid #ffffff24;border-radius:1rem;box-shadow:0 12px 46px #0008;backdrop-filter:blur(18px)}
+.play-menu strong{display:flex;justify-content:space-between;align-items:center;gap:1.1rem;margin:.42rem .7rem .6rem;font-size:.91rem}
+.play-menu small,.play-menu p{font-size:.75rem;color:#b4bfce}
+.play-menu p{margin:.6rem .7rem .35rem;line-height:1.5}
+.control-row .play-menu button{display:flex;width:100%;height:2.75rem;gap:.65rem;justify-content:flex-start;margin:.12rem 0}
+.play-menu button[aria-checked=true]{background:#fac37416}
+.play-menu button[aria-checked=true] small{color:#fbd59f}
+.play-menu button:not(:disabled):hover{background:#ffffff15}
+.play-menu button:focus-visible,.keyboard .play-menu button:focus{outline-offset:-2px;outline:2px solid var(--gold);box-shadow:none}
+.play-menu button svg:not(:first-child),.play-menu:not(.quality-menu) small{margin-left:auto}
+.screen .busy{pointer-events:none}
+.controls [role=alert]{margin:0 0 .7rem;text-shadow:0 1px 4px black;font-size:.95rem}
+@media(max-width:1100px){
+  .control-row{gap:.7rem}
+  .control-row .play-choices button,.resolution.fixed{padding:0 .45rem;font-size:.8rem;gap:.3rem}
+  .play-choices .resolution{font-size:.78rem}
+}
+@media(max-width:910px){
+  .play-choices .preset,.source-selector svg:first-child{display:none}
+  .play-time{font-size:.78rem}
+  .control-row{gap:.4rem}
+  .volume{gap:.35rem}
+  .screen .control-row .volume input{width:70px}
+}
+@media(max-width:740px){
+  .control-row{flex-wrap:wrap}
+  .control-row .spacer{flex:1 0 100%;height:0}
+  .play-menu{left:0;right:auto}
+  .control-row .play-choices{margin-right:auto}
+  .volume span{display:none}
+}
 .volume{display:flex;align-items:center;gap:.65rem}
 .volume span{font-size:.84rem;font-variant-numeric:tabular-nums;text-align:right;min-width:2.7rem}
 .screen .volume input{width:clamp(84px,9vw,156px);height:2.1rem}

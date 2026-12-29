@@ -1,10 +1,13 @@
 import rawChannels from './channels.json'
 import rawEpisodes from './programs.json'
 import photos from './artwork.json'
-import {biliItem, cctvItem, dyItem, ownerMatches, fromBiliView, durationLabel, parseJson} from './media'
-import {galleryImages,validThumb,reconcile} from './listing'
+import {durationLabel, parseJson} from './media'
+import type {Directory} from './directory'
+import {identify,readDirectory} from './directory'
+import {galleryImages,reconcile} from './listing'
 import {call,read} from './bridge'
-import type { Channel, Episode, Progress, Selection, Site, Topic } from './types'
+import {isQuality} from './playback'
+import type { Channel, Episode, Progress, Site, Topic, Quality } from './types'
 
 export const channels=rawChannels as Channel[]
 export const programs=rawEpisodes as Record<string,Episode[]>
@@ -16,7 +19,6 @@ export const topicKeys=Object.keys(topics) as Topic[]
 export const topicArt: Record<Topic,string>={history:'wall',science:'whale',earth:'tibet',art:'phoenix1',fun:'cat',world:'cities',tech:'technology1'}
 export const art=(id:string)=>artwork[id]?.image||(Object.values(topicArt).includes(id)?'art/'+id+'.webp':'')
 export const thumb=(ep:Episode)=>ep.image||galleryImages.get(ep.id)
-export const byId=(id:string)=>channels.find(c=>c.id===id)!
 export const featured=['planet','shanhai','liang','ziqi','travel']
 export const featuredCopy:Record<string,{title:string;subtitle:string}>={
   planet:{title:'中国从哪里来？',subtitle:'从青藏高原的隆起，到大江大河的奔流。跟着星球研究所，从地理的视角重新认识中国。'},
@@ -28,7 +30,7 @@ export const featuredCopy:Record<string,{title:string;subtitle:string}>={
 export const editorial=['shanhai','liang','qiuzhi','ziqi','travel','zi','john','fang','jiang','physics','zebra','planet']
 export const formatTime=durationLabel
 export const metric=(n:number)=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(1)+' GB'
-export interface Prefs {
+export interface Prefs extends Directory {
   age:number
   favorites:string[]
   history:Record<string,Progress>
@@ -37,12 +39,14 @@ export interface Prefs {
   chosen:string[]
   onlyChosen:boolean
   economy:boolean
+  streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,favorites:[],history:{},extras:{},references:{},chosen:[],onlyChosen:false,economy:false}
+  const defaults:Prefs={age:0,favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,economy:false,streaming:'high'}
   try {
-    const prefs:Prefs={...defaults,...JSON.parse(localStorage.getItem('zhiyu1')||'{}')}
-    prefs.extras=reconcile(channels,programs,prefs.extras)
+    const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
+    const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:saved?.economy?'low':'high'}
+    prefs.extras=reconcile([...channels,...prefs.added],programs,prefs.extras)
     return prefs
   }catch{return defaults}
 }
@@ -51,47 +55,7 @@ export function match(q:string,c:Channel){
   return s.includes(q.trim().toLowerCase())
 }
 
-export async function fromShare(input:string):Promise<Selection & {parts?:Episode[]}>{
-  const bv=/^BV[a-zA-Z0-9]{10}$/.test(input.trim())?input.trim():''
-  let link=bv?'https://www.bilibili.com/video/'+bv:input.match(/https?:\/\/[a-zA-Z0-9.-]+\/[^\s，。！？、]*/)?.[0]
-  if(!link)throw Error('请粘贴完整的分享链接或 BV 号')
-  let u=new URL(link.replace(/^http:/,'https:'))
-  if(['b23.tv','v.douyin.com'].includes(u.hostname)){
-    u=new URL(await call('expand',{url:u.origin+u.pathname}))
-  }
-  const h=u.hostname
-  if(['www.bilibili.com','m.bilibili.com','bilibili.com'].includes(h)){
-    const id=/\/video\/(BV[a-zA-Z0-9]{10})/.exec(u.pathname)?.[1]||u.searchParams.get('bvid')
-    if(!id)throw Error('请提供单条视频的链接')
-    const d=await biliItem(id,read)
-    const owner=String(d.owner?.mid)
-    const channel=channels.find(c=>c.site==='bili'&&!c.pending&&c.owner===owner)
-    if(channel){
-      const parts=fromBiliView(d)
-      const episode=parts[Number(u.searchParams.get('p')||1)-1]
-      if(!episode)throw Error('分享链接中的分集不存在')
-      return {channel,episode,parts}
-    }
-  }
-  if(['www.douyin.com','www.iesdouyin.com','m.douyin.com','douyin.com'].includes(h)){
-    const id=/\/video\/(\d+)/.exec(u.pathname)?.[1]||u.searchParams.get('modal_id')
-    if(!id)throw Error('请提供单条作品的链接')
-    const d=await dyItem(id,read)
-    const channel=channels.find(c=>c.site==='douyin' && ownerMatches(c,d.author?.nickname,d.author?.sec_uid))
-    if(channel){
-      const picture=d.video?.cover?.url_list?.find(validThumb)
-      if(validThumb(picture))galleryImages.set(id,picture)
-      return {channel,episode:{id,title:(d.desc||'分享作品').slice(0,165),duration:formatTime(d.video?.duration/1000),profile:channel.profile}}
-    }
-  }
-  if(h==='tv.cctv.com'){
-    const link=u.pathname.slice(1)
-    const d=await cctvItem(link,read)
-    const channel=channels.find(c=>(c.source||c.site)==='cctv'&&d.title.replace(/[“”]/g,'').includes(c.name.replace(/[“”]/g,'')))
-    if(channel)return {channel,episode:{id:link.split('/')[3].split('.')[0],link,title:d.title,duration:formatTime(+d.video?.totalLength)}}
-  }
-  throw Error('未匹配到已接入的栏目，请检查作者和链接')
-}
+export const fromShare=(input:string,all:Channel[])=>identify(input,all,read,url=>call('expand',{url}))
 
 export async function profileCount(c:Channel){
   if(!c.owner)return

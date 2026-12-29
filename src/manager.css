@@ -1,0 +1,67 @@
+.manager{max-width:68rem;width:min(90%,calc(100% - 2 * var(--pad)));margin:0 auto}
+.manager-top,.manager-top>div,.channel-row,.channel-preview,.edit-heading,.edit-origin,.edit-buttons{display:flex;align-items:center;gap:1rem}
+.manager-top,.edit-heading{justify-content:space-between}
+.manager .input{margin:1.75rem 0 1rem;border-radius:1rem}
+.manager input::-webkit-search-cancel-button{display:none}
+.manager .chips{margin-bottom:.8rem}
+.manager .chips button{padding:.5rem 1.1rem}
+.manager .chips button:last-child{margin-left:auto}
+.manage-tip{color:var(--muted);font-size:.9rem;margin:0 0 1rem;line-height:1.55}
+.channel-list{border-radius:1rem;background:#131d29;overflow:hidden}
+.channel-row{padding:.9rem 1.2rem;gap:.5rem}
+.channel-row+.channel-row{border-top:1px solid #ffffff10}
+.channel-row:focus-within{background:#1a2737}
+.channel-preview{flex:1;min-width:0;text-align:left;justify-content:flex-start;border-radius:.7rem;overflow:hidden}
+.channel-preview:disabled{opacity:1}
+.channel-preview:not(:disabled):hover{color:var(--gold)}
+.channel-row .thumb,.edit-origin .thumb{flex:none;width:7.1rem;height:4rem;aspect-ratio:16/9;border-radius:.6rem;display:flex;align-items:center;justify-content:center;background:#090f19}
+.channel-preview>div:last-child,.edit-origin>div:last-child{min-width:0}
+.channel-preview b,.channel-preview small,.edit-origin b,.edit-origin small{display:block;overflow:hidden;text-overflow:ellipsis}
+.channel-preview b,.channel-preview small,.edit-origin b{white-space:nowrap}
+.channel-preview b{font-size:1.05rem}
+.channel-preview small,.edit-origin small{margin-top:.28rem}
+.channel-row .link{font-size:.87rem;min-width:5.5rem;height:2.8rem;color:var(--muted)}
+.channel-row .link:hover,.channel-row .restore{color:var(--gold)}
+.channel-row .discard:hover{color:#ffac9c}
+.dialog.channel-edit{width:min(38rem,94vw);max-height:min(91vh,46rem);display:flex;flex-direction:column;padding:0;overflow:hidden}
+.edit-heading,.edit-buttons{flex:none;padding:1rem 1.6rem}
+.edit-heading h2{font-size:1.35rem}
+.edit-heading .round{width:2.2rem;height:2.2rem}
+.edit-body{padding:0 1.6rem .6rem;overflow:auto;overscroll-behavior:contain;scroll-padding-block:1rem}
+.edit-origin{margin:0 0 1.15rem;font-size:.95rem}
+.edit-body label,.edit-body strong{display:block;font-size:.94rem;font-weight:600;margin-top:.75rem}
+.edit-body input{font-weight:400;font-size:.94rem;height:2.8rem;padding:0 .9rem;margin:.45rem 0 .23rem;border-radius:.65rem}
+.edit-body .chips{margin:0 -.45rem;gap:.5rem;flex-wrap:wrap}
+.edit-body .chips button{padding:.42rem .95rem;font-size:.86rem}
+.edit-body [role=alert]{color:#ffbd9b}
+.edit-buttons{justify-content:flex-end;border-top:1px solid #ffffff14}
+.edit-buttons .link{margin-right:auto}
+@media(max-height:580px){
+  .dialog.channel-edit{max-height:94vh}
+  .edit-heading,.edit-buttons{padding:.55rem 1.6rem}
+}
+@media(max-width:720px){
+  .manager-top{align-items:stretch;flex-direction:column;gap:1.2rem}
+  .manager-top>div{gap:.7rem}
+  .manager-top .action{flex:1;padding:0 .5rem;min-width:0}
+  .manager .input{margin:1rem 0}
+  .manager .chips{flex-wrap:wrap;gap:.5rem}
+  .manager .chips button{font-size:.85rem;padding:.46rem .83rem}
+  .manager .chips button:last-child{margin-left:0}
+  .channel-row{padding:.85rem .64rem;gap:.15rem}
+  .channel-preview{gap:.68rem}
+  .channel-row .thumb{width:4rem;height:3.3rem}
+  .channel-preview b{font-size:.99rem}
+  .channel-preview small{font-size:.72rem}
+  .manager .channel-row .link{min-width:2.52rem;padding:0 .44rem}
+  .channel-row .link span{display:none}
+  .edit-body,.edit-heading,.edit-buttons{padding-inline:1.16rem}
+  .edit-buttons{gap:.55rem}
+  .edit-body input{font-size:16px}
+  .edit-body .chips button{padding:.55rem .81rem}
+  .edit-origin .thumb{width:5rem;height:3rem}
+}
+
+.dialog.channel-edit textarea{display:block;resize:vertical;min-height:4.3rem;max-height:8rem;width:100%;padding:.6rem .9rem;margin:.45rem 0 .23rem;border-radius:.65rem;font:inherit;font-size:1rem;font-weight:400;background:#0d1623;outline:0;color:inherit;border:1px solid #ffffff16}
+.dialog.channel-edit textarea:focus{border-color:var(--gold)}
+.keyboard .channel-edit textarea:focus,html[data-device=tv] .channel-edit textarea:focus{outline:3px solid white;outline-offset:3px}

@@ -164,6 +164,7 @@ internal object Transfers {
         }
         return LocalVideo(Uri.parse("data:application/vnd.apple.mpegurl;base64,"+Base64.encodeToString(playlist.toByteArray(),Base64.NO_WRAP)),true)
     }
+    @Synchronized fun hasDownload(id:String)=entries[id]?.state=="done"
     @Synchronized fun hasPending()=queue.isNotEmpty()
     fun step(onProgress:(Long,Long)->Unit):Boolean {
         val (j,media)=synchronized(this) {

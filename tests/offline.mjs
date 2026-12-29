@@ -45,7 +45,7 @@ async function open(offline){
       if(path==='/x/web-interface/view'){
         body=data({bvid:src.planet.id,cid:src.planet.cid||123,owner:{mid:src.planet.owner},duration:17,rights:{download:1}})
       }else if(path==='/x/player/playurl'){
-        body=data({format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4',size:binary.length}]})
+        body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4',size:binary.length}]})
       }else if(path.startsWith('/share/video/')){
         const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{play_addr:{url_list:['https://test.douyinvod.com/sample.mp4']}}}
         body=Buffer.from('<script>window._ROUTER_DATA='+JSON.stringify({loaderData:{share:{videoInfoRes:{item_list:[item]}}}})+';</script>')
@@ -67,7 +67,8 @@ async function open(offline){
       result.headers={'content-length':String(size-offset),etag:'"local-qa"','content-range':'bytes '+offset+'-'+(size-1)+'/'+size}
       result.statusCode=offset?206:200
       result.complete=true
-      queueMicrotask(()=>ready(result))
+      if(path==='/x/player/playurl'&&globalThis.rejectQuality)globalThis.releaseQuality=()=>ready(result)
+      else queueMicrotask(()=>ready(result))
       return req
     }
   },{offline,dir,src})
@@ -87,6 +88,19 @@ async function wait(id,ready){
   throw Error(id+' '+JSON.stringify(await state(id))+' '+await page.locator('[role=status]').allInnerTexts())
 }
 async function close(){await app?.close();app=undefined}
+async function checkMenu(expected){
+  const count=await page.locator('.play-menu').evaluate(menu=>{
+    const box=menu.getBoundingClientRect()
+    const icons=Array.from(menu.querySelectorAll('button > svg:first-child'))
+    if(icons.length===2&&Math.abs(icons[0].getBoundingClientRect().left-icons[1].getBoundingClientRect().left)>1)throw Error('Source menu icons are misaligned')
+    return Array.from(menu.querySelectorAll('[role=menuitemradio]')).filter(el=>{
+      const rect=el.getBoundingClientRect()
+      return rect.left>=box.left&&rect.right<=box.right&&rect.top>=box.top&&rect.bottom<=box.bottom&&
+        rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight
+    }).length
+  })
+  assert.equal(count,expected,'All choices must be visible together without scrolling')
+}
 async function playerControls(){
   const sound=page.getByRole('slider',{name:'音量',exact:true})
   const readVolume=()=>page.evaluate(()=>{
@@ -231,6 +245,50 @@ try{
     assert.equal(await row.locator('[role=progressbar]').count(),0)
     console.log('downloaded',name,j.bytes)
   }
+  // Start with a completed download, then deliberately request the same episode online.
+  for(const name of cases){
+    const id=src[name].id
+    await key('local-'+id).click()
+    await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.25)
+    await page.evaluate(()=>{const v=document.querySelector('video');v.pause();v.currentTime=2.4})
+    await page.waitForFunction(()=>{const v=document.querySelector('video');return !v.seeking&&v.readyState>=2})
+    await key('play-source').click()
+    await checkMenu(2)
+    await key('use-online').click()
+    await page.waitForFunction(()=>document.querySelector('.source-selector')?.innerText==='在线播放'&&document.querySelector('.buffer-range')&&!document.querySelector('.screen .busy'))
+    assert.equal(await page.evaluate(()=>document.querySelector('video').paused),true)
+    assert.ok(Math.abs(await page.evaluate(()=>document.querySelector('video').currentTime)-2.4)<.35)
+    if(name==='planet'){
+      await app.evaluate(()=>{globalThis.rejectQuality=true})
+      await key('play-quality').click()
+      await checkMenu(3)
+      await key('stream-low').click()
+      // A late event from the old source must not unlock a second switch.
+      await page.locator('[data-key=play-quality]:disabled').waitFor()
+      await page.evaluate(()=>document.querySelector('video').dispatchEvent(new Event('canplay')))
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+      assert.equal(await key('play-quality').isDisabled(),true,'old source unlocked the quality menu')
+      await app.evaluate(async()=>{
+        for(let i=0;i<100&&!globalThis.releaseQuality;i++)await new Promise(r=>setTimeout(r,20))
+        globalThis.releaseQuality()
+      })
+      await page.locator('.controls [role=alert]').waitFor()
+      assert.equal(await key('play-quality').locator('.preset').innerText(),'超清')
+      assert.equal(await page.evaluate(()=>document.querySelector('video').paused),true)
+      await app.evaluate(()=>{globalThis.rejectQuality=false})
+    }
+    await page.getByRole('button',{name:'播放',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('video')?.currentTime>2.7)
+    await key('play-source').click()
+    await checkMenu(2)
+    await key('use-offline').click()
+    await page.waitForFunction(()=>document.querySelector('.source-selector')?.innerText==='离线播放'&&!document.querySelector('.screen .busy')&&document.querySelector('video')?.currentTime>2.9)
+    assert.equal(await page.locator('.buffer-range').count(),0)
+    await page.keyboard.press('Escape')
+    await page.locator('video').waitFor({state:'detached'})
+    assert.equal((await state(id)).state,'done')
+  }
+  console.log('PASS offline to online to offline, failed quality request, buffer and position retained, no file replaced')
   const calls=await app.evaluate(()=>globalThis.attempts)
   assert.ok(calls.some(row=>/^bytes=[1-9]\d*-$/.test(row[2])))
   await close()
@@ -244,7 +302,17 @@ try{
   for(const name of cases){
     await key('local-'+src[name].id).click()
     await page.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.videoWidth===640&&v.currentTime>.6},null,{polling:100,timeout:22000})
-    assert.equal(await page.locator('.screen-top small').innerText(),'离线播放')
+    assert.equal(await page.locator('.screen-top small,.screen-top .resolution').count(),0)
+    assert.equal(await key('play-source').innerText(),'离线播放')
+    const order=await page.evaluate(()=>{
+      const right=s=>document.querySelector(s).getBoundingClientRect().right
+      return right('.source-selector')<right('.resolution')&&right('.resolution')<=document.querySelector('.volume').getBoundingClientRect().left
+    })
+    assert.equal(order,true)
+    await key('play-source').click()
+    assert.equal(await key('use-online').isDisabled(),true)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('video').count(),1)
     assert.equal(await page.evaluate(()=>Math.round(document.querySelector('video').volume*100)),95)
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(()=>document.querySelector('video')?.currentTime>10)

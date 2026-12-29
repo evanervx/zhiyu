@@ -8,6 +8,9 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
@@ -119,6 +122,41 @@ class MainActivity:Activity(){
         }
         catch(e:Exception){selecting=null;answer(id,"电视未提供可用的文件选择器",false)}
     }
+    // Route quality changes to the existing resolver in the private catalogue WebView.
+    // The foreground player keeps its current stream until validation succeeds.
+    private var activeId:String?=null
+    private var sourceNumber=0
+    private var playerReply:ResultReceiver?=null
+    private val sourceResolver=object:ResultReceiver(Handler(Looper.getMainLooper())){
+        override fun onReceiveResult(resultCode:Int,data:Bundle?){
+            val receiver=data?.getParcelable<ResultReceiver>("reply")?:return
+            val video=data.getString("id")
+            val quality=data.getString("quality")
+            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||quality !in listOf("high","medium","low")){
+                receiver.send(RESULT_CANCELED,null)
+                return
+            }
+            playerReply=receiver
+            event("source",JSONObject().put("request",++sourceNumber).put("id",video)
+                .put("mode","online").put("quality",quality))
+        }
+    }
+    private fun deliverSource(p:JSONObject){
+        val request=p.getInt("request")
+        val video=p.getString("id")
+        val media=p.optJSONObject("media")
+        val result=Bundle()
+        if(media!=null){
+            Network.validate(video,media)
+            result.putString("media",media.toString())
+        }else result.putString("error",p.optString("error","片源暂不可用").take(90))
+        runOnUiThread{
+            if(!isDestroyed&&request==sourceNumber&&activeId==video){
+                playerReply?.send(if(media!=null)RESULT_OK else RESULT_CANCELED,result)
+                playerReply=null
+            }
+        }
+    }
     private fun play(id:String,arg:JSONObject) {
         val video=arg.getString("id")
         val media=arg.optJSONObject("media")
@@ -129,9 +167,13 @@ class MainActivity:Activity(){
             .putExtra("poster",arg.optString("poster"))
             .putExtra("position",(arg.optDouble("position",0.0)*1000).toLong().coerceAtLeast(0))
             .putExtra("media",media?.toString())
+            .putExtra("site",arg.optString("site"))
+            .putExtra("quality",arg.optString("quality","high"))
+            .putExtra("canOnline",arg.optBoolean("canOnline",false))
+            .putExtra("resolver",sourceResolver)
         runOnUiThread{
             if(isFinishing||isDestroyed)return@runOnUiThread
-            try{startActivityForResult(intent,14);answer(id,JSONObject())}
+            try{startActivityForResult(intent,14);activeId=video;answer(id,JSONObject())}
             catch(e:Exception){answer(id,"无法打开播放器",false)}
         }
     }
@@ -169,6 +211,7 @@ class MainActivity:Activity(){
                         "choose" -> {runOnUiThread{picker(id)};return@execute}
                         "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
                         "play" -> {play(id,p);return@execute}
+                        "switchSource" -> {deliverSource(p);null}
                         "download" -> {Transfers.add(c,p.getString("id"),p.getJSONObject("media"),p.getString("volume"));null}
                         "pause" -> {Transfers.pause(p.getString("id"));null}
                         "remove" -> {Transfers.remove(c,p.getString("id"));null}
@@ -196,6 +239,7 @@ class MainActivity:Activity(){
             }
         }
         if(requestCode==14){
+            playerReply=null;activeId=null
             data?.getStringExtra("id")?.let{v->
                 val time=data.getLongExtra("pos",0)
                 val duration=data.getLongExtra("duration",0)
@@ -222,6 +266,7 @@ class MainActivity:Activity(){
     override fun onBackPressed(){if(ready)event("back")else finish()}
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
     override fun onDestroy(){
+        playerReply=null;activeId=null
         official?.close();io.shutdownNow()
         if(::web.isInitialized){web.removeJavascriptInterface("ZhiyuAndroid");web.destroy()}
         super.onDestroy()

@@ -3,7 +3,7 @@ import {Home, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, Chevr
   ListVideo, Check, Download, Pause, ArrowUpRight, BookmarkCheck, HardDrive, Usb, RefreshCw,
   Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film} from 'lucide-react'
 import {target} from './bridge'
-import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs} from './catalog'
+import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs,channels} from './catalog'
 import {postCount} from './uploads'
 import {rememberPicture, storedPicture} from './pictures'
 import {focusKey} from './focus'
@@ -12,13 +12,13 @@ import type { Channel, Episode, Job, Progress, StoreInfo, Selection } from './ty
 export const routes=[
   ['home','首页',Home],['explore','找片',Compass],['saved','收藏',Bookmark],['downloads','下载',ArrowDownToLine]
 ] as const
-export type Page=typeof routes[number][0]|'settings'|'search'|'detail'
+export type Page=typeof routes[number][0]|'settings'|'search'|'detail'|'manage'
 export const tv=target==='tv'
 export const destination=tv?'U 盘':'本机'
 type Action=()=>void
 export const MiniBack=({back}:{back:Action})=><button data-key="go-back" className="round back" aria-label="返回" onClick={back}><ChevronLeft/></button>
 export function Header({page,go,back,pending}:{page:Page;go:(p:Page)=>void;back:Action;pending:number}){
-  const inner=page==='detail'||page==='settings'||page==='search'
+  const inner=page==='detail'||page==='settings'||page==='search'||page==='manage'
   return <header className={'topline '+(inner?'inner':'')}>
     {inner&&<MiniBack back={back}/>}
     <button className="brand" aria-label="知屿首页" data-key="brand" onClick={()=>go('home')}><img src="logo.svg" alt=""/><b>知屿</b></button>
@@ -35,7 +35,7 @@ export function Empty({icon='saved',text,children}:{icon?:string;text:string;chi
 function Like({on,toggle}:{on:boolean;toggle:Action}){
   return <button className={'circle '+(on?'gold':'')} data-key="heart" aria-label={on?'取消收藏':'收藏栏目'} aria-pressed={on} onClick={toggle}>{on?<BookmarkCheck fill="currentColor"/>:<Bookmark/>}</button>
 }
-function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boolean}){
+export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boolean}){
   const info=artwork[id]
   const original=ep&&ep.id!==info?.post?thumb(ep):art(id)
   const [failed,fail]=useState('')
@@ -92,7 +92,8 @@ export interface MainProps {
 }
 export function Hero({item,progress,play,favorite,toggle,available,open,slide,index,count}:MainProps & {open:Action;slide:(n:number)=>void;index:number;count:number}){
   const {channel:c,episode:e}=item
-  const copy=programs[c.id]?.[0]?.id===e.id?featuredCopy[c.id]:undefined
+  const original=channels.find(item=>item.id===c.id)
+  const copy=original?.name===c.name&&original.desc===c.desc&&programs[c.id]?.[0]?.id===e.id?featuredCopy[c.id]:undefined
   return <section className="hero">
     <Art id={c.id} ep={e}/>
     <div className="hero-body">
@@ -114,8 +115,8 @@ export function Hero({item,progress,play,favorite,toggle,available,open,slide,in
   </section>
 }
 
-export function Card({c,n,open,focus,selected,progress,episode,place,initial=false,offline}:{
-  c:Channel;n:number;open:Action;focus?:(c:Channel)=>void;selected?:boolean
+export function Card({c,n,open,focus,selected,progress,episode,cover,place,initial=false,offline}:{
+  c:Channel;cover?:Episode;n:number;open:Action;focus?:(c:Channel)=>void;selected?:boolean
   progress?:Progress;episode?:Episode;place:string;initial?:boolean;offline?:boolean
 }) {
   const resume=!!episode&&!!progress
@@ -125,7 +126,7 @@ export function Card({c,n,open,focus,selected,progress,episode,place,initial=fal
     data-initial={initial?'':undefined} onClick={open}
     onFocus={()=>{if(focus&&tv)delay.current=window.setTimeout(()=>focus(c),160)}} onBlur={()=>clearTimeout(delay.current)}>
     <div className="thumb">
-      <Original id={c.id} ep={episode}/>
+      <Original id={c.id} ep={episode||cover}/>
       {selected&&<span className="save-mark"><Bookmark fill="currentColor"/></span>}
       {(c.pending||resume)&&<span className="stamp">{c.pending?'暂未接入':offline?'已下载':progress?'剩 '+formatTime(Math.max(0,progress.duration-progress.pos)):''}</span>}
       {resume&&<div className="progress"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
@@ -133,7 +134,7 @@ export function Card({c,n,open,focus,selected,progress,episode,place,initial=fal
     <div className="byline">
       {artwork[c.id]?.avatar&&<img loading="lazy" className="avatar" src={artwork[c.id].avatar} alt=""/>}
       <div><b>{resume?episode.title:c.name}</b>
-        <small>{resume?c.name:c.pending?topics[c.topics[0]]:'已收录 '+n+((c.source||c.site)==='cctv'?' 集':' 条')}<em>·</em>{c.age}+</small>
+        <small>{resume?c.name:c.pending?topics[c.topics[0]]:!n?'待添加作品':'已收录 '+n+((c.source||c.site)==='cctv'?' 集':' 条')}<em>·</em>{c.age}+</small>
       </div>
     </div>
   </button>
@@ -253,7 +254,7 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
   const prog=e&&history[e.id]
   return <div className="detail">
     <section className="description">
-      <Art id={c.id}/>
+      <Art id={c.id} ep={art(c.id)?undefined:e}/>
       <div className="hero-body">
         <div className="kicker"><i/>{c.topics.map(k=>topics[k]).join(' · ')}</div>
         <h1 className={c.name.length>9?'long':''}>{c.name}</h1>
@@ -266,7 +267,7 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
             <StatusIcon job={job}/>{jobLabel(job)}{job?.state==='running'&&transferPercent(job)!==undefined?' '+transferPercent(job)+'%':''}
           </button>
           <Like on={favorite} toggle={toggle}/>
-        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||'栏目暂未接入'}</span><Like on={favorite} toggle={toggle}/></div>}
+        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||'还没有作品'}</span>{ageAllowed&&!c.pending&&<>{c.profile&&<button className="action primary" data-key="refresh" onClick={()=>refresh()}><RefreshCw/>更新作品</button>}<button className="action glass" onClick={addLink}><Link2/>添加节目</button></>}<Like on={favorite} toggle={toggle}/></div>}
       </div>
     </section>
     {e&&ageAllowed?<section className="listing">
@@ -274,7 +275,7 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
         <h2>选集</h2>
         <div className="toolbar minor">
           <button data-key="pick" className={'link '+(chosen?'gold':'')} onClick={choose}><Star fill={chosen?'currentColor':'none'}/>{chosen?'已精选':'加入精选'}</button>
-          <button className="link" data-key="refresh" onClick={()=>refresh(album)}><RefreshCw/>{album?'更新合集':c.profile?'更新作品':'查找更新'}</button>
+          {(site!=='cctv'||artwork[c.id])&&<button className="link" data-key="refresh" onClick={()=>refresh(album)}><RefreshCw/>{album?'更新合集':c.profile?'更新作品':'查找更新'}</button>}
           <button className="link" data-key="add" onClick={addLink}><Link2/>添加节目</button>
         </div>
       </div>

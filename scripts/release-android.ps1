@@ -19,7 +19,8 @@ try {
     $work = Join-Path $root '.signing'
     $version = (Get-Content -Raw -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '版本号不正确' }
-    $out = Join-Path (Join-Path $root 'release') $version
+    $parentFolder = if ($env:ZHIYU_RELEASE_ROOT) { $env:ZHIYU_RELEASE_ROOT } else { Join-Path $root 'release' }
+    $out = Join-Path $parentFolder $version
     $key = Join-Path $work 'zhiyu.p12'
     $protected = Join-Path $work 'signer.dpapi'
     foreach ($d in @($work,$out)) {

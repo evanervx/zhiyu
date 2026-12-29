@@ -234,3 +234,43 @@ test('seeking honors bounded, open-ended and suffix byte ranges',()=>{
   assert.deepEqual(rangeOf('bytes=2-150',100),{start:2,end:99})
   for(const v of ['bytes=9-7','bytes=-','bytes=100-','bytes=1-2,6-7','bad'])assert.equal(rangeOf(v,100),null)
 })
+
+test('three streaming preferences request real platform renditions and honour fixed URLs',async()=>{
+  const base='https://aweme.snssdk.com/aweme/v1/playwm/?video_id=verified&ratio=720p&line=0'
+  const douyin=(url=base)=>async()=>page({video:{width:2160,height:3840,play_addr:{url_list:[url]}}})
+  for(const [quality,qn,ratio]of [['high','80','1080p'],['medium','64','720p'],['low','16','540p']]){
+    const seen=[]
+    const m=await resolveMedia(planet,false,async u=>{
+      if(u.includes('playurl'))seen.push(new URL(u).searchParams.get('qn'))
+      return bili({},{accept_quality:[80,16]})(u)
+    },quality)
+    assert.deepEqual(seen,[qn])
+    assert.deepEqual(m.offered,[80,16])
+    const r=await resolveMedia(dy,false,douyin(),quality)
+    assert.equal(r.url,base.replace('720p',ratio))
+    const fixed=await resolveMedia(dy,false,douyin(base+'&signature=kept'),quality)
+    assert.equal(fixed.fixedQuality,true)
+    assert.equal(fixed.url,base+'&signature=kept')
+  }
+  const tried=[]
+  await assert.rejects(resolveMedia(dy,false,douyin(),'low',async(_,m)=>{tried.push(m.url);throw Error('片源拒绝访问')}),/拒绝/)
+  assert.equal(tried.length,1)
+  const fallback=await resolveMedia(dy,false,douyin(),'low',async(_,m)=>m.url.includes('540p')?'':m.url)
+  assert.equal(fallback.url,base)
+})
+
+test('CCTV limits the quality menu to available streams and validates all rendition hosts',async()=>{
+  const reader=playlist=>async url=>{
+    if(url.includes('tv.cctv.com/'))return 'var guid="'+'a'.repeat(32)+'";'
+    if(url.includes('/api/'))return JSON.stringify({ack:'yes',play:1,public:1,is_protected:0,is_preview:0,is_invalid_copyright:0,hls_url:hls})
+    return playlist
+  }
+  const master='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nstream.m3u8'
+  const multi=master+'\n#EXT-X-STREAM-INF:BANDWIDTH=1800000\nlarge.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000\nsmall.m3u8'
+  for(const [q,file]of [['high','large'],['medium','stream'],['low','small']]){
+    const m=await resolveMedia(zi,false,reader(multi),q)
+    assert.equal(m.url,new URL(file+'.m3u8',hls).href)
+    assert.equal((await resolveMedia(zi,false,reader(master),q)).fixedQuality,true)
+    await assert.rejects(resolveMedia(zi,false,reader(multi.replace('stream.m3u8','https://outside.invalid/x.m3u8')),q),/不受支持/)
+  }
+})

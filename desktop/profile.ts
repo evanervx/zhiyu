@@ -23,7 +23,7 @@ export function closeProfile(){
   }
 }
 export function openProfile(win:BrowserWindow,p:Calls['openProfile'][0]){
-  const profile=JSON.parse(ui('directories.json'))[p.channel]
+  const profile=/^user-d-MS4w[\w-]{20,160}$/.test(p.channel)?p.channel.slice(7):JSON.parse(ui('directories.json'))[p.channel]
   if(typeof profile!=='string'||!/^MS4w[\w-]{20,160}$/.test(profile)||p.video&&!/^\d{16,22}$/.test(p.video))throw Error('作品或作者信息无效')
   const url='https://www.douyin.com/'+(p.video?'video/'+p.video:'user/'+profile)
   if(p.series&&(!p.video||typeof p.series!=='string'||p.series.length>180))throw Error('合集信息无效')

@@ -13,7 +13,7 @@ const pkg=JSON.parse(fs.readFileSync('package.json','utf8'))
 const build=path.resolve('node_modules/electron/dist')
 const name='知屿-Windows-x64'
 if(!/^\d+\.\d+\.\d+$/.test(pkg.version))throw Error('版本号不正确')
-const release=path.resolve('release',pkg.version)
+const release=path.resolve(process.env.ZHIYU_RELEASE_ROOT||'release',pkg.version)
 const target=path.join(release,name)
 const exe=path.join(target,'知屿.exe')
 const archive=path.join(target,'resources','app.asar')

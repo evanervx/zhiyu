@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import {render} from './screens.mjs'
+import programs from '../src/programs.json' with {type:'json'}
+
+export async function directoryChecks(browser,errors){
+  const page=await render(browser,1240,780,'windows',errors)
+  const episode=programs.planet[0]
+  const key=k=>page.locator('[data-key="'+k+'"]')
+  const click=k=>key(k).click()
+  const manage=async()=>{await click('settings');await click('manage-channels')}
+  const closed=()=>page.locator('[role=dialog]').waitFor({state:'detached'})
+  const prefs=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('zhiyu1')))
+  page.setDefaultTimeout(15000)
+  try{
+    await page.addInitScript(id=>{
+      window.ZhiyuDesktop={call:async(op,p)=>{
+        if(op==='jobs')return [{state:'done',id,bytes:10000,total:10000,volume:'internal',stamp:1}]
+        if(op==='storage')return {target:'windows',writable:true,free:1e9,volume:'internal'}
+        if(op==='text'){
+          const u=new URL(p.url)
+          if(u.pathname==='/x/web-interface/view')return JSON.stringify({code:0,data:{
+            bvid:u.searchParams.get('bvid'),owner:{name:'新增作者',mid:987654321},title:'本地样本',duration:80,cid:1234,rights:{download:1}
+          }})
+        }
+        throw Error('意外的请求 '+op)
+      }}
+    },episode.id)
+    await page.evaluate(id=>localStorage.setItem('zhiyu1',JSON.stringify({
+      favorites:['planet'],chosen:['planet'],history:{[id]:{pos:30,duration:360,time:10}},economy:true,extras:{}
+    })),episode.id)
+    await page.reload()
+    await click('settings')
+    assert.equal(await key('default-low').getAttribute('aria-pressed'),'true')
+    await click('default-medium')
+    await click('manage-channels')
+    assert.equal(await page.locator('.channel-row').count(),58)
+    await key('manage-search').fill('星球研究所')
+    await click('edit-planet')
+    await page.keyboard.press('Tab')
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'edit-desc')
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'edit-name')
+    await key('edit-name').fill('地球与山河')
+    await key('edit-desc').fill('从太空看地球')
+    await click('edit-age-6')
+    await click('edit-topic-history')
+    await click('edit-save')
+    await closed()
+    assert.match(await key('managed-planet').innerText(),/地球与山河/)
+    await click('delete-planet');await click('cancel')
+    assert.equal(await key('managed-planet').count(),1)
+    await click('delete-planet');await click('ok')
+    await key('managed-planet').waitFor({state:'detached'})
+    await page.reload()
+    await key('play').waitFor()
+    assert.doesNotMatch(await page.locator('.home').innerText(),/地球与山河|中国从哪里来/)
+    await click('nav-explore')
+    assert.equal(await key('grid-planet').count(),0)
+    assert.equal(await page.locator('.grid .card').count(),57)
+    await click('nav-saved')
+    assert.equal(await key('saved-planet').count(),0)
+    await click('nav-downloads')
+    assert.match(await key('local-'+episode.id).innerText(),/地球与山河/)
+    const state=await prefs()
+    assert.equal(state.streaming,'medium')
+    assert.equal(state.history[episode.id].pos,30)
+    await manage()
+    await click('manage-tab-removed')
+    await click('restore-planet')
+    await click('nav-saved')
+    await click('saved-planet')
+    assert.equal(await page.locator('h1').innerText(),'地球与山河')
+    assert.match(await page.locator('.description').innerText(),/从太空看地球/)
+    await manage()
+    async function paste(bv,keyName='new-channel'){
+      await click(keyName)
+      await page.getByLabel('分享链接').fill(bv)
+      await click('ok')
+    }
+    await paste('BV1234567890')
+    await key('edit-name').waitFor()
+    assert.equal(await key('edit-name').inputValue(),'新增作者')
+    await key('edit-name').fill('家里的频道')
+    await click('edit-save')
+    await key('episode-BV1234567890').waitFor()
+    assert.equal(await page.locator('h1').innerText(),'家里的频道')
+    await page.reload()
+    await manage()
+    assert.equal(await page.locator('.channel-row').count(),59)
+    await paste('BV1234567890')
+    await key('episode-BV1234567890').waitFor()
+    assert.equal((await prefs()).added.length,1)
+    await manage()
+    await paste('BV1234567891','add-by-link')
+    await key('episode-BV1234567891').waitFor()
+    assert.equal(await page.locator('.ep').count(),2)
+    await manage()
+    await click('delete-user-b-987654321');await click('ok')
+    await click('manage-tab-removed');await click('restore-user-b-987654321')
+    await click('manage-tab-all');await click('managed-user-b-987654321')
+    assert.equal(await page.locator('.ep').count(),2)
+    await manage()
+    await click('edit-planet')
+    await page.getByRole('button',{name:'重置',exact:true}).click()
+    await click('edit-save')
+    await key('manage-search').fill('星球研究所')
+    assert.match(await key('managed-planet').innerText(),/星球研究所/)
+    await paste('https://www.douyin.com/user/MS4wLjABAAAAtest-channel-author-123456789')
+    await key('edit-name').fill('待更新的作者')
+    await click('edit-save')
+    await key('refresh').waitFor()
+    assert.match(await page.locator('.description').innerText(),/还没有作品/)
+    assert.equal(await page.locator('.ep').count(),0)
+    assert.equal(await page.getByRole('button',{name:'添加节目',exact:true}).count(),1)
+    console.log('PASS channel add, link deduplication, edit, delete, restore, original identity, progress, saved videos and old settings')
+  }finally{await page.close()}
+  for(const [width,height] of [[640,360],[960,540]]){
+    const tv=await render(browser,width,height,'tv',errors)
+    const press=key=>tv.keyboard.press(key)
+    const focused=()=>tv.evaluate(()=>document.activeElement.dataset.key)
+    try{
+      await tv.locator('[data-key=settings]').click()
+      await press('Enter')
+      assert.equal(await focused(),'new-channel')
+      for(const name of ['manage-search','manage-tab-all','managed-historylab']){
+        await press('ArrowDown')
+        assert.equal(await focused(),name)
+      }
+      await press('ArrowRight')
+      assert.equal(await focused(),'edit-historylab')
+      await press('Enter')
+      assert.equal(await focused(),'edit-name')
+      await press('ArrowDown')
+      assert.equal(await focused(),'edit-desc')
+      await press('ArrowDown')
+      assert.equal(await focused(),'edit-age-8')
+      await press('ArrowLeft')
+      await press('Enter')
+      for(let i=0;i<8&&(await focused())!=='edit-save';i++)await press('ArrowDown')
+      assert.equal(await focused(),'edit-save')
+      await press('ArrowLeft')
+      assert.equal(await focused(),'edit-cancel')
+      await press('ArrowLeft')
+      assert.equal(await tv.evaluate(()=>document.activeElement.innerText),'重置')
+      await press('ArrowRight');await press('ArrowRight')
+      await press('Enter')
+      await tv.locator('[role=dialog]').waitFor({state:'detached'})
+      assert.match(await tv.locator('[data-key=managed-historylab]').innerText(),/6\+/)
+      console.log('PASS remote channel editing',width,height)
+    }finally{await tv.close()}
+  }
+}
