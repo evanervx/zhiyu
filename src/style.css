@@ -211,7 +211,7 @@ input::placeholder{color:#a0afc3}
 .control-row .play-choices button,.resolution.fixed{width:auto;gap:.4rem;padding:0 .64rem;border-radius:.6rem;font-size:.86rem;line-height:1.25}
 .play-choices>button,.resolution.fixed{background:#ffffff0f;border:1px solid #ffffff38;display:flex;align-items:center;height:2rem}
 .play-choices>button:hover,.play-choices>button[aria-expanded=true]{background:#ffffff22;border-color:#ffffff6b}
-.play-choices>button[aria-expanded=true],.play-choices .preset,.play-menu button[aria-checked=true]{color:var(--gold)}
+.play-choices>button[aria-expanded=true],.play-menu button[aria-checked=true]{color:var(--gold)}
 .play-choices .resolution{color:var(--white)}
 .control-row .play-choices svg{width:1.04rem;height:1.04rem}
 .play-choices>button svg:last-child{width:.84rem;opacity:.8}
@@ -233,7 +233,7 @@ input::placeholder{color:#a0afc3}
   .play-choices .resolution{font-size:.78rem}
 }
 @media(max-width:910px){
-  .play-choices .preset,.source-selector svg:first-child{display:none}
+  .source-selector svg:first-child{display:none}
   .play-time{font-size:.78rem}
   .control-row{gap:.4rem}
   .volume{gap:.35rem}

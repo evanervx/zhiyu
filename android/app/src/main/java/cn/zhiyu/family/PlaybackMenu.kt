@@ -39,10 +39,10 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
     }
     fun refresh(online:Boolean,quality:String?,pixels:String,busy:Boolean){
         val mode=if(online)"在线" else "离线"
-        val preset=when(quality){"high"->"超清";"medium"->"高清";"low"->"省流";else->""}
+        val preset=when(quality){"high"->"超清";"medium"->"高清";"low"->"标清";else->""}
         button.isEnabled=!busy
         button.text=if(busy)"正在切换…" else mode+(if(pixels.isEmpty())"" else "  "+pixels)+"  ▾"
-        button.contentDescription=if(busy)"正在切换" else "切换播放方式与画质，"+mode+"播放 "+preset+" "+pixels
+        button.contentDescription=if(busy)"正在切换" else "切换播放方式与画质，"+mode+"播放 "+pixels+if(online&&preset.isNotEmpty())" 偏好"+preset else ""
     }
     fun dismiss(){dialog?.dismiss();dialog=null}
     fun show(online:Boolean,quality:String,site:String,pixels:String,canOnline:Boolean,canOffline:Boolean,fixed:Boolean){
@@ -82,14 +82,14 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         if(!canOnline||fixed){
             option("high",if(canOnline)"在线播放    片源仅一档" else "在线播放    无片源",online,canOnline)
         }else{
-            for((key,level,h)in listOf(Triple("high","超清",1080),Triple("medium","高清",720),Triple("low","省流",if(site=="douyin")540 else 360))){
+            for((key,level,h)in listOf(Triple("high","超清",1080),Triple("medium","高清",720),Triple("low","标清",if(site=="douyin")540 else 360))){
                 val pixelsHint=if(site=="cctv")"" else "    "+h+"P 优先"
                 option(key,"在线   "+level+pixelsHint,online&&quality==key,true)
             }
         }
         list.addView(TextView(host).apply{
             textSize=12f;setTextColor(0xffc3ccda.toInt())
-            text="仅切换本次播放，实际画质由片源提供。"
+            text="仅影响本次播放，下载自动选最高画质。"
             setPadding(dp(12),dp(8),dp(12),dp(4))
         })
         box.setContentView(list)

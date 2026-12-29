@@ -118,6 +118,20 @@ test('HLS retries only incomplete segments, indexes lengths and keeps no remote 
   assert.deepEqual(requests.map(u=>u.split('/').pop()),['0.ts','1.ts','1.ts','2.ts'])
   assert.ok(!fs.readFileSync(path.join(lib.root,'offline-v1.json'),'utf8').includes('https://'))
 })
+test('a resumed HLS task cannot mix two qualities with identical segment durations',async t=>{
+  const lib=testLibrary(t),requests=[]
+  fake(t,url=>{
+    requests.push(url)
+    return response(requests.length===2?segment.subarray(1):segment)
+  })
+  lib.add(cv,{...hls,rendition:'1280x720@900000'})
+  await waitFor(lib,cv,'failed')
+  const reopened=new Library(lib.root)
+  reopened.add(cv,{...hls,rendition:'1920x1080@1900000'})
+  await waitFor(reopened,cv,'done')
+  assert.deepEqual(requests.map(u=>u.split('/').pop()),['0.ts','1.ts','0.ts','1.ts','2.ts'])
+  assert.equal(reopened.local(cv).j.rendition,'1920x1080@1900000')
+})
 test('MP4 without a catalog size must reject a partial 206, even when its Content-Length matches',async t=>{
   const lib=testLibrary(t)
   let attempt=0

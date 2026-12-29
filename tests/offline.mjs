@@ -35,7 +35,7 @@ async function open(offline){
     https.get=(link,options,ready)=>{
       const url=new URL(link)
       const path=url.pathname
-      globalThis.attempts.push([url.host,path,options.headers.Range||''])
+      globalThis.attempts.push([url.host,path,options.headers.Range||'',url.searchParams.get('qn')||url.searchParams.get('ratio')])
       if(offline)throw Error('Unexpected network call')
       const req=new EventEmitter()
       req.setTimeout=()=>{}
@@ -45,21 +45,21 @@ async function open(offline){
       if(path==='/x/web-interface/view'){
         body=data({bvid:src.planet.id,cid:src.planet.cid||123,owner:{mid:src.planet.owner},duration:17,rights:{download:1}})
       }else if(path==='/x/player/playurl'){
-        body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4',size:binary.length}]})
+        body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({accept_quality:[64,16],quality:64,format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4',size:binary.length}]})
       }else if(path.startsWith('/share/video/')){
-        const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{play_addr:{url_list:['https://test.douyinvod.com/sample.mp4']}}}
+        const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{width:1920,height:1080,play_addr:{url_list:['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=fixture&ratio=720p&line=0']}}}
         body=Buffer.from('<script>window._ROUTER_DATA='+JSON.stringify({loaderData:{share:{videoInfoRes:{item_list:[item]}}}})+';</script>')
       }else if(path.endsWith('.shtml'))body=Buffer.from('var guid="'+'a'.repeat(32)+'";')
       else if(path.endsWith('getHttpVideoInfo.do')){
         body=Buffer.from(JSON.stringify({ack:'yes',play:1,public:1,is_preview:0,is_protected:0,is_invalid_copyright:0,allow_download:true,hls_url:'https://newcntv.qcloudcdn.com/demo.m3u8'}))
       }else if(/^\/demo(?:\.m3u8|\d+\.ts)$/.test(path))body=fs.readFileSync(dir+path)
-      else if(path==='/sample.mp4')body=binary
+      else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
       const offset=Number(options.headers.Range?.match(/\d+/)?.[0]||0)
       const size=body.length
       const result=Readable.from((async function*(){
         for(let i=offset;i<size;i+=16384){
-          if(path==='/sample.mp4'||path.endsWith('.ts'))await new Promise(r=>setTimeout(r,42))
+          if(body===binary||path.endsWith('.ts'))await new Promise(r=>setTimeout(r,42))
           if(options.signal?.aborted)throw Error('Cancelled')
           yield body.subarray(i,i+16384)
         }
@@ -195,9 +195,13 @@ try{
   page.on('pageerror',e=>errors.push(e.message))
   await page.evaluate(id=>{
     const pref=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
-    localStorage.setItem('zhiyu1',JSON.stringify({...pref,history:{[id]:{pos:20,duration:972.22,time:Date.now()}}}))
+    localStorage.setItem('zhiyu1',JSON.stringify({...pref,economy:true,streaming:'low',history:{[id]:{pos:20,duration:972.22,time:Date.now()}}}))
   },src.planet.id)
   await page.reload()
+  await key('settings').click()
+  assert.equal(await key('default-low').getAttribute('aria-pressed'),'true')
+  assert.equal(await key('quality').count(),0)
+  assert.equal(await page.evaluate(()=>Object.hasOwn(JSON.parse(localStorage.getItem('zhiyu1')),'economy')),false)
   for(const name of cases){
     const id=src[name].id
     await key('nav-explore').click()
@@ -245,6 +249,14 @@ try{
     assert.equal(await row.locator('[role=progressbar]').count(),0)
     console.log('downloaded',name,j.bytes)
   }
+  const requests=await app.evaluate(()=>globalThis.attempts)
+  assert.deepEqual(requests.filter(row=>row[1]==='/x/player/playurl').map(row=>row[3]),['80','80'])
+  const ratios=requests.filter(row=>row[1]==='/aweme/v1/playwm/').map(row=>row[3])
+  assert.ok(ratios.length>=2&&ratios.every(r=>r==='1080p'))
+  console.log('PASS initial and resumed transfers request best quality with old economy and lowest online preset')
+  await key('settings').click()
+  await key('default-high').click()
+  await key('nav-downloads').click()
   // Start with a completed download, then deliberately request the same episode online.
   for(const name of cases){
     const id=src[name].id
@@ -262,6 +274,8 @@ try{
       await app.evaluate(()=>{globalThis.rejectQuality=true})
       await key('play-quality').click()
       await checkMenu(3)
+      assert.doesNotMatch(await page.locator('.quality-menu').innerText(),/降档|省流/)
+      assert.equal(await key('stream-high').getAttribute('aria-checked'),'true')
       await key('stream-low').click()
       // A late event from the old source must not unlock a second switch.
       await page.locator('[data-key=play-quality]:disabled').waitFor()
@@ -273,7 +287,8 @@ try{
         globalThis.releaseQuality()
       })
       await page.locator('.controls [role=alert]').waitFor()
-      assert.equal(await key('play-quality').locator('.preset').innerText(),'超清')
+      assert.match(await key('play-quality').getAttribute('aria-label'),/偏好超清/)
+      assert.equal(await key('play-quality').innerText(),'640 × 360')
       assert.equal(await page.evaluate(()=>document.querySelector('video').paused),true)
       await app.evaluate(()=>{globalThis.rejectQuality=false})
     }

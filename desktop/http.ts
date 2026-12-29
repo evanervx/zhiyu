@@ -26,6 +26,7 @@ export function guardMedia(id:string, media: Media, saving=false) {
   const site=/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)?'bili':/^\d{16,22}$/.test(id)?'douyin':/^VIDE\w{10,60}$/.test(id)?'cctv':null
   if(!site || site!==media?.site || media.kind!==(site==='cctv'?'hls':'mp4'))throw Error('节目来源不一致')
   checkUrl(media.url,site)
+  if(media.rendition!==undefined&&(media.kind!=='hls'||typeof media.rendition!=='string'||!/^\d{1,5}x\d{1,5}@\d{1,12}$/.test(media.rendition)))throw Error('画质标识异常')
   if(saving && media.kind==='hls'){
     if(!media.segments || !media.segments.length || media.segments.length>2000)throw Error('分集清单异常')
     for(const part of media.segments){

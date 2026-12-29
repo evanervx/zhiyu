@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { Job, Media, StoreInfo } from '../src/types.ts'
 import { guardMedia,remote } from './http.ts'
 
-export type RecordInfo=Job & {kind:'mp4'|'hls'; sizes:number[]; times:number[]; etag?:string}
+export type RecordInfo=Job & {kind:'mp4'|'hls'; sizes:number[]; times:number[]; etag?:string; rendition?:string}
 const safeId=(v:string)=>/^(BV[A-Za-z0-9]{10}(?:_p\d{1,18})?|\d{16,22}|VIDE\w{10,60})$/.test(v)
 export function rangeOf(input:string|null, length:number) {
   if(!input)return {start:0,end:length-1}
@@ -76,9 +76,9 @@ export class Library {
     if(old && (old.state==='running'||old.state==='queued'||old.state==='done'&&this.valid(old)))return
     if(this.current?.id===id)throw Error('正在暂停，请稍后重试')
     const times=media.segments?.map(x=>x.time)||[]
-    const compatible=old && old.kind===media.kind && JSON.stringify(old.times)===JSON.stringify(times) && (!media.size||old.total===media.size)
+    const compatible=old && old.kind===media.kind && old.rendition===media.rendition && JSON.stringify(old.times)===JSON.stringify(times) && (!media.size||old.total===media.size)
     this.jobs.set(id,{id,volume:'windows',bytes:compatible?old.bytes:0,total:media.size||(compatible&&old.kind==='mp4'?old.total:0),kind:media.kind,state:'queued',stamp:Date.now(),
-      sizes:compatible?old.sizes:[],times,etag:compatible?old.etag:undefined,restarted:old&&old.bytes>0&&!compatible||undefined})
+      sizes:compatible?old.sizes:[],times,rendition:media.rendition,etag:compatible?old.etag:undefined,restarted:old&&old.bytes>0&&!compatible||undefined})
     this.queue.set(id,media)
     this.write()
     void this.next()

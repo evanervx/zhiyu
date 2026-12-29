@@ -77,8 +77,8 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
     <button data-key="play-source" className="source-selector" disabled={disabled} aria-label={'播放方式，'+source} aria-haspopup="menu" aria-expanded={open==='source'} onClick={()=>toggle('source')}>
       {media?<Wifi/>:<HardDrive/>}<span>{source}</span><ChevronDown/>
     </button>
-    {editable?<button data-key="play-quality" className="quality-selector" disabled={disabled} aria-label={'在线画质，'+levelName[level]+'，实际 '+actual} aria-haspopup="menu" aria-expanded={open==='quality'} onClick={()=>toggle('quality')}>
-      <span className="preset">{levelName[level]}</span><span className="resolution">{actual}</span><ChevronDown/>
+    {editable?<button data-key="play-quality" className="quality-selector" disabled={disabled} aria-label={'在线画质，当前 '+actual+'，偏好'+levelName[level]} aria-haspopup="menu" aria-expanded={open==='quality'} onClick={()=>toggle('quality')}>
+      <span className="resolution">{actual}</span><ChevronDown/>
     </button>:<span className="resolution fixed" title={media?'该片源只提供一种画质':'离线文件保持下载时的画质'}>{actual}</span>}
     {open==='source'&&<div className="play-menu" role="menu" aria-label="播放方式">
       <strong>播放方式</strong>
@@ -93,13 +93,11 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
       <strong>在线画质 <small>当前 {actual}</small></strong>
       {levels.map(q=>{
         const wanted=targetHeight(item.site,q)
-        const offered=media.offered
-        const unavailable=offered?.length&&!offered.includes(q==='high'?80:q==='medium'?64:16)
         return <button key={q} data-key={'stream-'+q} role="menuitemradio" aria-checked={level===q} onClick={()=>choose('online',q)}>
-          {levelName[q]}<small>{wanted?wanted+'P 优先':'按片源带宽'}{unavailable?' · 将降档':''}</small>{level===q&&<Check/>}
+          {levelName[q]}<small>{wanted?wanted+'P 优先':'按片源选择'}</small>{level===q&&<Check/>}
         </button>
       })}
-      <p>仅切换本次播放，实际画质由片源提供。</p>
+      <p>仅影响本次播放，下载自动选最高画质。</p>
     </div>}
   </div>
 }

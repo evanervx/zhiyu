@@ -61,7 +61,7 @@ export interface Media {
   size?: number
   portrait?: boolean
   fixedQuality?: boolean
-  offered?: number[]
+  rendition?: string
   segments?: {url: string; time: number}[]
 }
 export interface PlayerRequest {

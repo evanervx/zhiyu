@@ -47,7 +47,7 @@ internal class Entry(val row:JSONObject) {
         }
         if(!missing)error?.let{data.put("error",it)}
         if(persist) data.put("kind",if(mp4)"mp4" else "hls").put("file",file).put("sizes",sizes)
-            .put("times",times).put("etag",row.optString("etag"))
+            .put("times",times).put("etag",row.optString("etag")).put("rendition",row.optString("rendition"))
         return data
     }
 }
@@ -255,13 +255,15 @@ internal object Transfers {
     private fun segments(j:Entry,m:JSONObject,dir:Destination,doc:DocumentFile,report:(Long,Long)->Unit,read:MediaReader){
         val parts=m.getJSONArray("segments")
         val pos=(0 until j.sizes.length()).sumOf{j.sizes.getLong(it)}
-        val same=j.times.length()==parts.length()&&(0 until parts.length()).all{j.times.getDouble(it)==parts.getJSONObject(it).getDouble("time")}
+        val rendition=m.optString("rendition")
+        val same=j.row.optString("rendition")==rendition&&j.times.length()==parts.length()&&(0 until parts.length()).all{j.times.getDouble(it)==parts.getJSONObject(it).getDouble("time")}
         synchronized(this){
             j.total=0L
             j.partial=0L
             if(!same||doc.length()<pos){
                 if(j.bytes>0L)j.restarted=true
                 while(j.sizes.length()>0)j.sizes.remove(0)
+                j.row.put("rendition",rendition)
                 while(j.times.length()>0)j.times.remove(0)
                 for(i in 0 until parts.length())j.times.put(parts.getJSONObject(i).getDouble("time"))
                 j.bytes=0;save()

@@ -78,8 +78,16 @@ async function check(w,h,target){
     await el('batch-3').click()
     assert.equal(await page.locator('.ep').count(),10)
     await el('settings').click()
-    await el('quality').click()
-    assert.equal(await el('quality').innerText(),'节省流量')
+    assert.equal(await el('quality').count(),0)
+    const settings=await page.locator('.settings').innerText()
+    assert.match(settings,/下载自动选择最高可用画质/)
+    assert.doesNotMatch(settings,/省流|降档|新下载画质/)
+    for(const [key,label] of [['low','标清'],['medium','高清'],['high','超清']]){
+      const option=el('default-'+key)
+      assert.equal(await option.innerText(),label)
+      await option.click()
+      assert.equal(await option.getAttribute('aria-pressed'),'true')
+    }
     await el('age-6').click()
     await el('nav-explore').click()
     assert.equal(await el('grid-qiuzhi').count(),0)

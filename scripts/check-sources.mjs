@@ -16,9 +16,9 @@ for(const channel of sample){
   const sel={channel,episode}
   try{
     let canDownload=true
-    let m=await resolveMedia(sel,true,read,false,prepare).catch(async e=>{
+    let m=await resolveMedia(sel,true,read,undefined,prepare).catch(async e=>{
       if(!/未开放保存|未开放下载|不支持离线|不支持下载|分段时间|仅支持完整/.test(e.message))throw e
-      canDownload=false;return resolveMedia(sel,false,read,false,prepare)
+      canDownload=false;return resolveMedia(sel,false,read,undefined,prepare)
     })
     if(m.kind==='hls'&&!m.segments){
       let p=parseVod(await read(m.url),m.url)

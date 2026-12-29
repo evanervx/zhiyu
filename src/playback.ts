@@ -1,7 +1,7 @@
 import type {Quality,Site} from './types.ts'
 
 export const levels = ['high','medium','low'] as const
-export const levelName:Record<Quality,string> = {high:'超清',medium:'高清',low:'省流'}
+export const levelName:Record<Quality,string> = {high:'超清',medium:'高清',low:'标清'}
 export function isQuality(value:unknown):value is Quality{
   return levels.some(q=>q===value)
 }

@@ -98,14 +98,44 @@ test('Bilibili delivery nodes require a matching official MP4 redirect on every 
       assert.equal(deliveryRedirect(source,b,'bili'),false)
   }
 })
-test('Bilibili respects returned URLs, per-part duration and user quality',async()=>{
-  for(const economy of [false,true]){
+test('downloads ignore old economy and all online presets, and keep per-part and backup URL checks',async()=>{
+  for(const preference of [undefined,false,true,'low','medium','high']){
     let qn
     const stub=bili({duration:400,pages:[{cid:111,duration:100},{cid:112,duration:300}]},{durl:[{url:'http://test.invalid/v',backup_url:[mp4]}]})
-    const media=await resolveMedia(planet,true,async url=>{qn=new URL(url).searchParams.get('qn');return stub(url)},economy)
-    assert.equal(qn,economy?'16':'80')
+    const media=await resolveMedia(planet,true,async url=>{qn=new URL(url).searchParams.get('qn');return stub(url)},preference)
+    assert.equal(qn,'80')
     assert.equal(media.url,mp4)
   }
+})
+test('download retries keep the highest Bilibili request and never force 360P',async()=>{
+  for(const first of ['redirect','gateway']){
+    const requested=[]
+    let tries=0
+    const result=await resolveMedia(planet,true,async u=>{
+      if(u.includes('/playurl'))requested.push(new URL(u).searchParams.get('qn'))
+      return bili({},{quality:80,accept_quality:[80,16]})(u)
+    },'low',async()=>{
+      if(tries++)return mp4
+      if(first==='redirect')return ''
+      throw Error('来源暂不可用（503）')
+    })
+    assert.deepEqual(requested,['80','80'])
+    assert.equal(result.url,mp4)
+  }
+  const requested=[]
+  const hd=await resolveMedia(planet,true,async u=>{
+    const qn=new URL(u).searchParams.get('qn')
+    if(qn)requested.push(qn)
+    const better=qn==='64'
+    return bili({},{quality:better?64:16,accept_quality:[64,16],durl:[{url:better?mp4:mp4+'?sd'}]})(u)
+  },'low')
+  assert.deepEqual(requested,['80','64'])
+  assert.equal(hd.url,mp4)
+  const only720=bili({},{quality:64,accept_quality:[64,16]})
+  assert.equal((await resolveMedia(planet,true,only720,'low')).url,mp4)
+  let count=0
+  await assert.rejects(resolveMedia(planet,true,bili(),'high',async()=>{count++;throw Error('403')}),/403/)
+  assert.equal(count,1)
 })
 test('a source change may be retried but a denial stops on the first request',async()=>{
   let count=0
@@ -150,16 +180,21 @@ test('Douyin requests HD only on the plain public watermarked quality selector',
   const prepare=async(id,media)=>{checked.push([id,media.url]);return stream}
   for(const download of [true,false]){
     assert.equal((await resolveMedia(dy,download,fixture(),false,prepare)).url,stream)
-    assert.equal((await resolveMedia(dy,download,fixture(),true,prepare)).url,stream)
+    assert.equal((await resolveMedia(dy,download,fixture(),download?true:'medium',prepare)).url,stream)
     for(const url of [base+'&signature=unchanged',base+'&ratio=720p',base.replace('playwm','play'),base.replace('aweme','www'),stream]){
       assert.equal((await resolveMedia(dy,download,fixture(url),false,prepare)).url,url)
     }
   }
   assert.equal((await resolveMedia(dy,true,fixture(base,stream),false,prepare)).url,stream)
-  assert.deepEqual(checked,[high,base,high,base].map(url=>[dy.episode.id,url]))
+  assert.deepEqual(checked,[high,high,high,base].map(url=>[dy.episode.id,url]))
   for(const [width,height] of [[1280,720],[720,1280],[640,360]]){
     const small=async()=>page({video:{width,height,play_addr:{url_list:[base]}}})
     assert.equal((await resolveMedia(dy,true,small,false,async(_,m)=>m.url)).url,base)
+  }
+  for(const preference of ['high','medium','low',true,false,undefined]){
+    const dl=await resolveMedia(dy,true,fixture(),preference,async(_,m)=>m.url)
+    assert.equal(dl.url,high)
+    assert.equal((await resolveMedia(dy,true,fixture(base,stream),preference)).url,stream)
   }
   const routes=[]
   assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>{
@@ -169,12 +204,21 @@ test('Douyin requests HD only on the plain public watermarked quality selector',
   assert.deepEqual(routes,[high,high.replace('line=0','line=1')])
   assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>m.url===base?base:'')).url,base)
   await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>''),/没有可用的公开线路/)
-  for(const message of ['节目已下架或链接失效','节目暂时不可用（404）','来源暂不可用（502）']){
+  for(const message of ['节目已下架或链接失效','节目暂时不可用（404）']){
     assert.equal((await resolveMedia(dy,true,fixture(),false,async(_,m)=>{
       if(m.url===high)throw Error(message)
       return m.url
     })).url,base)
   }
+  const failed=[]
+  await assert.rejects(resolveMedia(dy,true,fixture(),'low',async(_,m)=>{
+    failed.push(m.url);throw Error('来源暂不可用（502）')
+  }),/502/)
+  assert.deepEqual(failed,[high,high.replace('line=0','line=1')])
+  assert.equal((await resolveMedia(dy,false,fixture(),'high',async(_,m)=>{
+    if(m.url===high)throw Error('来源暂不可用（502）')
+    return m.url
+  })).url,base)
   await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>{throw Error('片源拒绝访问')}),/拒绝/)
   await assert.rejects(resolveMedia(dy,true,fixture(),false,async()=>'https://example.org/unknown'),/不受支持/)
   await assert.rejects(resolveMedia(dy,true,async()=>page({allow_download:false,video:{play_addr:{url_list:[base]}}}),false,prepare),/未开放/)
@@ -215,6 +259,26 @@ test('CCTV only accepts complete public VOD with unencrypted segments',async()=>
     assert.throws(()=>parseVod(input,hls))
   }
 })
+test('CCTV downloads rank dimensions before bitrate, independent of the online preset',async()=>{
+  const master=['#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1280x720','small.m3u8',
+    '#EXT-X-STREAM-INF:RESOLUTION=1920x1080,AVERAGE-BANDWIDTH=1800000,BANDWIDTH=1900000','other.m3u8',
+    '#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1600000, BANDWIDTH=2000000, RESOLUTION=1920x1080','best.m3u8'].join('\n')
+  const read=async url=>{
+    if(url.includes('tv.cctv.com/'))return 'var guid="'+'a'.repeat(32)+'";'
+    if(url.includes('/api/'))return JSON.stringify({ack:'yes',play:1,public:1,is_protected:0,is_preview:0,is_invalid_copyright:0,hls_url:hls})
+    if(url===hls)return master
+    assert.equal(url,new URL('best.m3u8',hls).href)
+    return '#EXTM3U\n#EXTINF:4.5,\n0.ts\n#EXT-X-ENDLIST'
+  }
+  for(const pref of [true,'low','medium','high']){
+    const result=await resolveMedia(zi,true,read,pref)
+    assert.equal(result.rendition,'1920x1080@2000000')
+    assert.equal(result.segments.length,1)
+    guardMedia(zi.episode.id,result,true)
+    assert.throws(()=>guardMedia(zi.episode.id,{...result,rendition:hls},true),/画质标识/)
+  }
+})
 test('link inputs, origins and media type must match on the native boundary',()=>{
   for(const u of ['http://test.bilivideo.com/test','https://test.bilivideo.com.example.org/','https://badbilivideo.com/','https://127.0.0.1/a','https://example.org@www.bilibili.com/','https://www.bilibili.com:6000/foo','file:///a'])assert.throws(()=>checkUrl(u,'bili'))
   assert.equal(metaSite('https://b23.tv/abc123',true),'bili')
@@ -245,7 +309,8 @@ test('three streaming preferences request real platform renditions and honour fi
       return bili({},{accept_quality:[80,16]})(u)
     },quality)
     assert.deepEqual(seen,[qn])
-    assert.deepEqual(m.offered,[80,16])
+    assert.equal(m.url,mp4)
+    assert.equal('offered' in m,false,'a list of advertised tiers is not a prediction of the delivered resolution')
     const r=await resolveMedia(dy,false,douyin(),quality)
     assert.equal(r.url,base.replace('720p',ratio))
     const fixed=await resolveMedia(dy,false,douyin(base+'&signature=kept'),quality)

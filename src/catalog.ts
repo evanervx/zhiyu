@@ -38,14 +38,15 @@ export interface Prefs extends Directory {
   references:Record<string,number>
   chosen:string[]
   onlyChosen:boolean
-  economy:boolean
   streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,economy:false,streaming:'high'}
+  const defaults:Prefs={age:0,favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,streaming:'high'}
   try {
     const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
-    const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:saved?.economy?'low':'high'}
+    // The obsolete download preference must not change playback defaults on upgrade.
+    if(saved&&typeof saved==='object')delete saved.economy
+    const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:'high'}
     prefs.extras=reconcile([...channels,...prefs.added],programs,prefs.extras)
     return prefs
   }catch{return defaults}

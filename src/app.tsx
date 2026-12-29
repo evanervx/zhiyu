@@ -336,7 +336,7 @@ function App(){
       run('正在准备下载',async valid=>{
         const store=await call('storage')
         if(!store.writable || job&&tv&&store.volume!==job.volume)throw Error(tv?'请插回原 U 盘并选择保存目录':'当前存储不可写')
-        const media=await resolveMedia(s,true,read,prefs.economy,prepare)
+        const media=await resolveMedia(s,true,read,undefined,prepare)
         if(!valid())return
         if(media.size&&store.free!==undefined&&store.free>=0&&media.size>store.free+(job?.bytes||0))throw Error('空间不足，请清理后再试')
         await call('download',{id:e.id,media,volume:store.volume})
@@ -348,7 +348,7 @@ function App(){
       showModal({title:job?'请插回原 U 盘':'选择 U 盘',body:'视频和临时文件只存 U 盘。选好文件夹后会创建并删除一个小文件，检查能否正常保存。',confirm:'选择文件夹',act:()=>{choose().then(info=>{if(info?.writable)note('已选定 U 盘，再按下载即可保存')})}});return
     }
     if(job){startDownload();return}
-    showModal({title:'下载到'+(tv?' U 盘':'本机')+'？',body:e.title+'。仅保存有权下载的内容，限家庭离线观看。',confirm:'确认下载',act:startDownload})
+    showModal({title:'下载到'+(tv?' U 盘':'本机')+'？',body:e.title+'。自动选择最高可用画质。仅保存有权下载的内容，限家庭离线观看。',confirm:'确认下载',act:startDownload})
   }
   function commitDirectory(change:Partial<Prefs>){
     // Keep destructive and import actions atomic if localStorage is full.
@@ -538,13 +538,11 @@ function App(){
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
           <button className="action glass compact" data-key="only" onClick={()=>chosenCount?persist({onlyChosen:!prefs.onlyChosen}):note('请先在栏目详情中添加精选')}>{onlyChosen?'只显示自选':'自选和推荐'} · {chosenCount}</button></div>
-        <div className="setting"><div><strong>默认在线画质</strong><small>超清优先 1080P，高清优先 720P。省流时 B 站请求 360P，抖音请求 540P。实际画质取决于片源。</small></div>
+        <div className="setting"><div><strong>默认在线画质</strong><small>超清优先 1080P，高清优先 720P，标清优先 360P（B 站）或 540P（抖音）。仅影响在线播放。</small></div>
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
-        <div className="setting"><div><strong>新下载画质</strong><small>高清优先尝试 1080P。节省流量时 B 站请求 360P，抖音使用分享页默认画质。已下载文件保持原样。</small></div>
-          <button className="action glass compact" data-key="quality" onClick={()=>persist({economy:!prefs.economy})}>{prefs.economy?'节省流量':'高清优先'}</button></div>
-        <div className="setting"><div><strong>离线存储</strong><small>{disk?.label||'未选择存储'}{tv?' · 视频仅保存至 U 盘':''}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
+        <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.3.0</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · 0.3.1</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>

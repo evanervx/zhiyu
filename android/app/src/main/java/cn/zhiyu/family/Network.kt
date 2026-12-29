@@ -57,6 +57,7 @@ internal object Network {
         requireUser(validId(id) && site==expected && m.getString("kind")==if(site=="cctv")"hls" else "mp4","节目来源异常")
         check(m.getString("url").toHttpUrl(),site)
         if (site=="cctv" && download) {
+            if(m.has("rendition"))requireUser(m.optString("rendition").matches(Regex("[0-9]{1,5}x[0-9]{1,5}@[0-9]{1,12}")),"画质标识异常")
             val seg=m.getJSONArray("segments")
             requireUser(seg.length() in 1..2000,"分集不完整")
             for(i in 0 until seg.length()){
