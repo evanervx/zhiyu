@@ -1,3 +1,4 @@
+import {biliStats} from './statistics.ts'
 import {biliParts,checkedImage,durationLabel,parseJson,recommendable} from './media.ts'
 import type {Channel,Episode} from './types.ts'
 import type {ReadPage} from './media.ts'
@@ -29,7 +30,7 @@ export function readPage(source:string,owner:string):PageBatch{
       skipped++;continue
     }
     const base:Episode={id:v.bv_id,owner,title:v.title.trim().slice(0,165),
-      image:checkedImage(v.cover),date:Number.isSafeInteger(v.pubtime)?v.pubtime:undefined,
+      image:checkedImage(v.cover),...biliStats(v),
       duration:durationLabel(Number(v.duration))}
     const parts=Array.isArray(v.pages)?v.pages:[]
     if(parts.length&&parts.every((p:Data)=>p && /^\d{1,18}$/.test(String(p.id)))&&new Set(parts.map((p:Data)=>String(p.id))).size===parts.length){

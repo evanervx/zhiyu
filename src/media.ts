@@ -1,4 +1,5 @@
 import type { Channel, Episode, Media, Selection, Site, Quality, Variant } from './types.ts'
+import {biliStats} from './statistics.ts'
 import {isQuality,levels} from './playback.ts'
 
 export type ReadPage = (url: string) => Promise<string>
@@ -69,7 +70,7 @@ export function biliParts(ep:Episode,parts:BiliChapter[]):Episode[]{
   })
 }
 export function fromBiliView(d:Data){
-  return biliParts({id:d.bvid,title:d.title,owner:String(d.owner?.mid),date:d.pubdate,duration:durationLabel(d.duration),image:checkedImage(d.pic)},
+  return biliParts({id:d.bvid,title:d.title,owner:String(d.owner?.mid),...biliStats(d),duration:durationLabel(d.duration),image:checkedImage(d.pic)},
     (d.pages||[]).map((p:Data)=>({cid:String(p.cid),title:p.part,secs:p.duration,image:p.first_frame})))
 }
 const codes=[80,64,16]

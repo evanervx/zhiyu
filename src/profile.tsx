@@ -7,8 +7,8 @@ import type {Channel,Episode} from './types'
 
 export type ProfileSource={channel:Channel;video?:string;series?:string}
 
-export function ProfilePanel({source,existing,close,apply}:{
-  source:ProfileSource;existing:Record<string,unknown>;close:()=>void;apply:(rows:Episode[],total?:number)=>void
+export function ProfilePanel({source,existing,close,apply,linked}:{
+  source:ProfileSource;linked:boolean;existing:Record<string,unknown>;close:()=>void;apply:(rows:Episode[],total?:number)=>void
 }){
   const {channel,video,series}=source
   const reading=!!series||!video
@@ -88,7 +88,7 @@ export function ProfilePanel({source,existing,close,apply}:{
     const place=async()=>{
       if(!bar.current)return
       const top=bar.current.getBoundingClientRect().bottom/innerHeight
-      try{await call('openProfile',{channel:channel.id,video,series,top});return true}
+      try{await call('openProfile',{channel:channel.id,video,series,top,linked});return true}
       catch(err){if(!disposed)notify(errorMessage(err));return false}
     }
     if(!reading)clearLoad()
@@ -99,7 +99,7 @@ export function ProfilePanel({source,existing,close,apply}:{
     })
     window.addEventListener('resize',place)
     return ()=>{disposed=true;clearLoad();clearTimeout(timer);window.removeEventListener('resize',place)}
-  },[channel,video,series,existing,revision])
+  },[channel,video,series,existing,revision,linked])
   return <div className="official" role="dialog" aria-modal="true" aria-label="抖音官方页面">
     <div className="source-bar" ref={bar}>
       <div><strong>{channel.name}{series&&' · 合集'}{reading&&canRead&&' · 新增 '+count+' 条'}</strong><small>{hint}</small></div>

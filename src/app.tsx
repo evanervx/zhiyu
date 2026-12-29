@@ -19,6 +19,14 @@ import {uploads,postCount} from './uploads'
 import {cctvIndex} from './listing'
 import {rememberPicture} from './pictures'
 import {ProfilePanel} from './profile'
+import {VideoDetails,VideoLine} from './video-details'
+import {refreshStats,statsFor,trackVideo,updateStats} from './video-data'
+import {AccountSettings,active as signed,preferSitePlayer,useAccounts} from './account-ui'
+import {platformOf} from './platform'
+import {SitePanel} from './portal'
+import type {Portal} from './portal'
+import './account.css'
+import './video-details.css'
 import {Manager,ChannelEditor} from './manager'
 import type {Editing} from './manager'
 import type {ChannelFields} from './directory'
@@ -39,6 +47,8 @@ function App(){
   const [route,setRoute]=useState<Route>(start)
   const [session,setSession]=useState<Session>()
   const playingItem=useRef<Selection|undefined>(undefined)
+  const [portal,setPortal]=useState<Portal>()
+  const [videoInfo,showInfo]=useState<Selection>()
   const [official,setOfficial]=useState<ProfileSource>()
   const [list,setList]=useState<Job[]>([])
   const [disk,setDisk]=useState<StoreInfo>()
@@ -62,6 +72,14 @@ function App(){
   function note(text:string){
     setStatus(text);clearTimeout(toastTimer.current)
     toastTimer.current=window.setTimeout(()=>setStatus(''),3600)
+  }
+  const accounts=useAccounts(page==='settings',note)
+  function portalFor(s:Selection,position=prefs.history[s.episode.id]?.pos||0){
+    const site=platformOf(s)
+    if(!site||!inView(s))return note('该节目不在当前可播放范围内')
+    if(!navigator.onLine)return note('请先联网再打开官方播放器')
+    showInfo(undefined)
+    setPortal({site,item:s,position})
   }
   function persist(change:Partial<Prefs>){setPrefs(old=>({...old,...change}))}
   useEffect(()=>{try{localStorage.setItem('zhiyu1',JSON.stringify(prefs))}catch{note('本机存储不足，偏好设置未能保存')}},[prefs])
@@ -187,8 +205,10 @@ function App(){
   const detail=(c:Channel,e?:Episode)=>navigate({page:'detail',detail:c.id,episode:e?.id})
   function back(){
     if(official){setOfficial(undefined);return}
+    if(videoInfo){showInfo(undefined);return}
     if(busy){transaction.current++;setBusy('');return}
     if(modal){showModal(undefined);return}
+    if(portal){setPortal(undefined);return}
     if(editing){setEditing(undefined);return}
     if(session){leave();return}
     const entry=historyStack.current.pop()
@@ -229,7 +249,7 @@ function App(){
       if(tv&&isSearch(document.activeElement)&&e.key==='Select'){
         e.preventDefault();window.ZhiyuAndroid?.keyboard?.();return
       }
-      if(e.key==='Tab'&&(modal||official||editing)){
+      if(e.key==='Tab'&&(modal||official||editing||videoInfo||portal)){
         document.documentElement.classList.add('keyboard');e.preventDefault();tabInDialog(e.shiftKey);return
       }
       if(e.key.startsWith('Arrow')){
@@ -271,23 +291,34 @@ function App(){
     if(offline&&!local)throw Error(tv?'请插回保存本集的 U 盘':'本集尚未下载完成')
     if(!offline&&!canOnline)throw Error('当前没有可用在线片源')
     if(!offline&&!navigator.onLine)throw Error('当前未联网，请先连接网络')
-    const media=offline?undefined:await resolveMedia(s,false,read,quality,prepare)
+    const media=offline?undefined:await resolveMedia(s,false,trackVideo(s,read),quality,prepare)
     return {id:e.id,title:c.name+' · '+e.title,position,media,quality,canOnline,canOffline:local,site:c.source||c.site,
       poster:e.image?.startsWith('covers/')?e.image:art(c.id)}
   }
-  function play(s:Selection){
+  function play(s:Selection,ordinary=false,position=prefs.history[s.episode.id]?.pos||0){
     const e=s.episode
     if(!inView(s)&&!(canViewDownload(s)&&jobs[e.id]?.state==='done'))return note('该节目不在当前可播放范围内')
     lastCard.current=keyOf()
     run('准备播放',async valid=>{
       let request:PlayerRequest
-      try{request=await playback(s,'auto',prefs.streaming,prefs.history[e.id]?.pos||0)}
+      const site=platformOf(s)
+      const useSite=site&&accounts.linked[site]&&signed(accounts.states[site])&&!ordinary&&prefs.streaming==='high'
+      try{request=await playback(s,ordinary?'online':'auto',prefs.streaming,position)}
       catch(err){
-        if(valid()&&s.channel.profile&&/抖音要求验证|抖音分享页暂不可用/.test(errorMessage(err))){
-          showModal({title:'抖音暂未提供公开片源',body:'可留在知屿内打开这条作品的抖音官方页。平台可能要求验证，网页播放不支持知屿的下载和续播。',confirm:'在应用内查看',act:()=>setOfficial({channel:s.channel,video:e.id})})
+        if(valid()&&useSite&&/抖音要求验证|抖音分享页暂不可用|平台未提供完整的公开 MP4|平台只提供了部分内容/.test(errorMessage(err))){
+          portalFor(s,position)
+          return
+        }
+        if(!ordinary&&valid()&&s.channel.profile&&/抖音要求验证|抖音分享页暂不可用/.test(errorMessage(err))){
+          showModal({title:'抖音暂未提供公开片源',body:'可在知屿内打开该作品的抖音官方页，按平台提示完成验证。下载仍需平台单独允许。',confirm:'在应用内查看',act:()=>portalFor(s,position)})
           return
         }
         throw err
+      }
+      if(!valid())return
+      if(useSite&&request.media&&await preferSitePlayer(e.id,request.media)){
+        if(valid())portalFor(s,position)
+        return
       }
       if(!valid())return
       playingItem.current=s
@@ -340,7 +371,7 @@ function App(){
     const store=await call('storage')
     if(!store.writable||job&&tv&&store.volume!==job.volume)throw Error(tv?'请插回原 U 盘并选择保存目录':'当前存储不可写')
     if(!valid())return
-    const media=await resolveMedia(s,true,read,undefined,prepare)
+    const media=await resolveMedia(s,true,trackVideo(s,read),undefined,prepare)
     if(!valid())return
     if(media.size&&store.free!==undefined&&store.free>=0&&media.size>store.free+(job?.bytes||0))throw Error('空间不足，请清理后再试')
     await call('download',{id:e.id,media,volume:store.volume,request})
@@ -442,6 +473,7 @@ function App(){
   }
   function applyUpdates(c:Channel,rows:Episode[],total?:number,partial=false){
     const ids=new Set<string>()
+    updateStats(rows)
     const fresh=rows.filter(e=>!selections[e.id]&&!ids.has(e.id)&&ids.add(e.id))
     setPrefs(old=>({...old,
       references:total?{...old.references,[c.id]:total}:old.references,
@@ -449,6 +481,34 @@ function App(){
     }))
     const n=postCount(fresh)
     note(partial?'读取中断，已保留原片库和 '+n+' 条新内容':n?'已加入 '+n+' 条新内容':'当前读取范围内暂无新增')
+  }
+  function fillDates(c:Channel,rows:Episode[]){
+    if(!visible.includes(c)||!c.profile||c.pending)return
+    if(!navigator.onLine)return note('联网后可以更新节目资料')
+    const todo=rows.filter(e=>e.profile===c.profile&&!statsFor(e).date).slice(0,20)
+    if(!todo.length)return note('本页暂无可补充的日期')
+    run('正在核对发布日期',async valid=>{
+      let updated=0
+      for(const [i,episode] of todo.entries()){
+        if(i)await new Promise(resolve=>setTimeout(resolve,1800))
+        if(!valid())return
+        setBusy('核对本页资料 '+(i+1)+' / '+todo.length)
+        try{await refreshStats({channel:c,episode},valid)}
+        catch(err){
+          if(!valid())return
+          const msg=errorMessage(err)
+          if(/节目或作者与当前栏目不符|分享内容已失效|平台暂未提供节目数据/.test(msg))continue
+          note('已补充 '+updated+' 条。'+msg)
+          return
+        }
+        if(!valid())return
+        if(statsFor(episode).date)updated++
+      }
+      if(valid()){
+        note('已补充 '+updated+' 条资料'+(updated<todo.length?'，其余暂未取得':''))
+        if(tv&&!document.activeElement?.closest('button'))focusKey('episode-'+todo[0].id)
+      }
+    })
   }
   function refresh(c:Channel,album?:Episode){
     if(!visible.includes(c)||c.pending)return
@@ -508,7 +568,7 @@ function App(){
   const recent=Object.keys(prefs.extras).map(byId).filter(c=>c&&ok(c))
   const tabs=(values:number[],current:number,click:(n:number)=>void)=> <div className="chips ages">{values.map(n=><button key={n} data-key={'age-'+n} className={current===n?'active':''} onClick={()=>click(n)}>{n?n+'+':'不限年龄'}</button>)}</div>
   return <>
-    <main aria-hidden={!!modal||!!session||!!official||!!editing} inert={official||editing||modal||session?true:undefined}>
+    <main aria-hidden={!!modal||!!session||!!official||!!editing||!!videoInfo||!!portal} inert={portal||official||editing||modal||session||videoInfo?true:undefined}>
       <Header page={page} go={go} back={back} pending={pending}/>
       {offline&&page!=='downloads'&&page!=='manage'&&page!=='settings'&&<button className="offline" onClick={()=>go('downloads')}><WifiOff/> 已离线，查看下载 <ChevronRight/></button>}
       {page==='home'&&<div className="home">
@@ -526,7 +586,7 @@ function App(){
         {shelf('走近人工智能',['qiuzhi','yi','gong','zhuo','suo','xiao'],'tech')}
       </div>}
       {page==='detail'&&channel&&<Info key={channel.id+(route.episode||'')} c={channel} e={current||lastOf(channel)} episodes={episodes[channel.id]} reference={prefs.references[channel.id]} favorite={prefs.favorites.includes(channel.id)}
-         toggle={()=>toggle(channel)} download={episode=>download({channel,episode})} play={episode=>play({channel,episode})} jobs={jobs} history={prefs.history} extras={prefs.extras[channel.id]?.length||0} refresh={album=>refresh(channel,album)} addLink={()=>addLink()} choose={()=>pick(channel)} chosen={prefs.chosen.includes(channel.id)} ageAllowed={visible.includes(channel)}/>}
+         toggle={()=>toggle(channel)} fill={rows=>fillDates(channel,rows)} details={episode=>showInfo({episode,channel})} download={episode=>download({channel,episode})} play={episode=>play({channel,episode})} jobs={jobs} history={prefs.history} extras={prefs.extras[channel.id]?.length||0} refresh={album=>refresh(channel,album)} addLink={()=>addLink()} choose={()=>pick(channel)} chosen={prefs.chosen.includes(channel.id)} ageAllowed={visible.includes(channel)}/>}
       {(page==='explore'||page==='search')&&<section className="page">
         <div className="line"><h1>{page==='search'?'搜索':'找片'} <small>{group.length} 个栏目</small></h1>
           <button className="action glass compact" onClick={()=>addLink()} data-key="import"><Link2/>添加节目</button>
@@ -538,7 +598,7 @@ function App(){
         </>}
         {!!group.length&&<div className="grid">{group.map(c=>card(c,'grid'))}</div>}
         {!group.length&&!searchTitles.length&&<Empty icon="search" text="没有找到相符的节目"><button className="link" onClick={()=>{setQuery('');setAge(0);setTopic('all')}}>重置筛选</button></Empty>}
-        {page==='search'&&!!searchTitles.length&&<><h2 className="search-title">节目 · {searchTitles.length}</h2><div className="episodes">{searchTitles.slice(0,pageSize).map(s=><button className="ep-main" key={s.episode.id} data-key={'search-'+s.episode.id} onClick={()=>detail(s.channel,s.episode)}><EpisodePic c={s.channel} ep={s.episode}/><div><small>{s.channel.name}</small><b>{s.episode.title}</b></div></button>)}</div>{searchTitles.length>pageSize&&<button className="link" onClick={()=>setPageSize(pageSize+18)}>加载更多</button>}</>}
+        {page==='search'&&!!searchTitles.length&&<><h2 className="search-title">节目 · {searchTitles.length}</h2><div className="episodes">{searchTitles.slice(0,pageSize).map(s=><button className="ep-main" key={s.episode.id} data-key={'search-'+s.episode.id} onClick={()=>detail(s.channel,s.episode)}><EpisodePic c={s.channel} ep={s.episode}/><div><small>{s.channel.name}</small><b>{s.episode.title}</b><VideoLine ep={s.episode}/></div></button>)}</div>{searchTitles.length>pageSize&&<button className="link" onClick={()=>setPageSize(pageSize+18)}>加载更多</button>}</>}
       </section>}
       {page==='saved'&&<section className="page"><div className="line"><h1>我的收藏 <small>{saved.length} 个栏目</small></h1></div>{saved.length?<div className="grid">{saved.map(c=>card(c,'saved'))}</div>:<Empty text="把喜欢的栏目收在这里"><button className="action primary" onClick={()=>go('explore')}>去找片 <ChevronRight/></button></Empty>}</section>}
       {page==='downloads'&&<Downloads list={list} items={fileItems} disk={disk} choose={choose} activate={j=>selections[j.id]?download(selections[j.id]):['running','queued'].includes(j.state)?call('pause',{id:j.id}).then(()=>inspect()).catch(err=>note(errorMessage(err))):note('此文件已移出节目单，可移除离线记录')} remove={remove} play={play} go={()=>go('explore')}/>}
@@ -548,6 +608,13 @@ function App(){
         <h1>设置</h1>
         <div className="setting"><div><strong>频道管理</strong><small>{channels.length-removed.size} 个频道 · 添加频道和节目，修改资料，删除或恢复频道。</small></div>
           <button className="action glass compact" data-key="manage-channels" onClick={()=>go('manage')}>管理频道<ChevronRight/></button></div>
+        <AccountSettings accounts={accounts} open={site=>{
+          if(!navigator.onLine)return note('请先联网再扫码登录')
+          if(accounts.linked[site]&&accounts.states[site]==='expired'){
+            showModal({title:'重新登录'+labels[site]+'？',body:'先清除本机已失效的登录状态，再打开官方登录页。下载和观看进度会保留。',confirm:'重新登录',
+              act:()=>{void accounts.logout(site).then(done=>{if(done)setPortal({site})})}})
+          }else setPortal({site})
+        }} confirm={site=>showModal({title:'退出本机的'+labels[site]+'账号？',body:'将清除知屿中该平台的登录状态，已下载的视频、频道和观看进度都会保留。',confirm:'退出登录',destructive:true,act:()=>{void accounts.logout(site)}})}/>
         <div className="setting"><div><strong>家庭年龄范围</strong><small>仅显示不高于所选建议年龄的栏目。年龄来自原清单，具体节目请家长把关。</small></div>
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
@@ -556,7 +623,7 @@ function App(){
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · 0.3.2</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · 0.3.3</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>
@@ -565,8 +632,13 @@ function App(){
       {modal.field&&<input ref={input} aria-label="分享链接" placeholder="粘贴抖音或 B 站分享文本、央视网址" required maxLength={2500}/>}
       <div className="hero-actions"><button type="button" className="action glass" data-key="cancel" onClick={back}>取消</button><button className={'action '+(modal.destructive?'danger':'primary')} type="submit" data-key="ok">{modal.confirm}</button></div>
     </form></div>}
+    {videoInfo&&<VideoDetails item={videoInfo} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
+    {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
+      job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
+      connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
+      regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}
-    {official&&<ProfilePanel source={official} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
+    {official&&<ProfilePanel source={official} linked={accounts.linked.douyin&&signed(accounts.states.douyin)} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
     {session&&<Player session={session} job={jobs[session.id]} download={()=>download(playingItem.current!)} blocked={!!modal||!!busy} resolve={(mode,q,pos)=>playback(playingItem.current!,mode,q,pos)} progress={remember} leave={leave}/>}
     {busy&&<div className="veil busy-bg"><div className="busy"><i/>{busy}<button className="round" aria-label="取消操作" onClick={back}><X/></button></div></div>}
     {status&&<div role="status" className="toast">{status}</div>}

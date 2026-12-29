@@ -200,13 +200,36 @@ class MainActivity:Activity(){
                     val p=JSONObject(args)
                     val result:Any?=when(method){
                         "text","expand" -> Network.text(p.getString("url"),method=="expand")
-                        "openProfile","readProfile","closeProfile" -> {
+                        "accountState","accountText","signOut" -> {
+                            runOnUiThread{
+                                if(isDestroyed||isFinishing)return@runOnUiThread
+                                try{
+                                    val site=if(method=="accountText")"bili" else p.getString("site")
+                                    if(method=="signOut"){
+                                        official?.close()
+                                        PlatformAccounts.signOut(site){ok->answer(id,if(ok)null else "退出未完成，请重试",ok)}
+                                    }else{
+                                        val manager=PlatformAccounts.manager(site)
+                                        io.execute{
+                                            try{
+                                                if(method=="accountText")answer(id,PlatformAccounts.accountText(manager,p.getString("url")))
+                                                else answer(id,PlatformAccounts.state(manager,site,p.optBoolean("verify")))
+                                            }catch(e:Exception){answer(id,e.messageForUser(),false)}
+                                        }
+                                    }
+                                }catch(e:Exception){answer(id,e.messageForUser(),false)}
+                            }
+                            return@execute
+                        }
+                        "openProfile","readProfile","closeProfile","openPlatform","platformAction" -> {
                             runOnUiThread{
                                 if(isDestroyed||isFinishing)return@runOnUiThread
                                 try{
                                     val panel=official?:OfficialPage(c,web).also{official=it}
                                     when(method){
                                         "openProfile" -> {panel.open(p);answer(id)}
+                                        "openPlatform" -> {panel.openPlatform(p);answer(id)}
+                                        "platformAction" -> panel.act(p){answer(id,it)}
                                         "closeProfile" -> {panel.close();answer(id)}
                                         else -> panel.read(p.optBoolean("advance")){answer(id,it)}
                                     }

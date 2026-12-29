@@ -1,3 +1,4 @@
+import type {VideoStats} from './statistics.ts'
 export type Site = 'bili' | 'douyin' | 'cctv' | 'tencent'
 export type Target = 'tv' | 'mobile' | 'windows'
 export type Topic = 'history' | 'science' | 'earth' | 'art' | 'fun' | 'world' | 'tech'
@@ -15,12 +16,11 @@ export interface Channel {
   desc: string
   pending?: string
 }
-export interface Episode {
+export interface Episode extends VideoStats {
   id: string
   title: string
   owner?: string
   profile?: string
-  date?: number
   cid?: string
   series?: string
   number?: number
@@ -86,8 +86,18 @@ export interface ProfileCards {
   more?:boolean
   rows:Array<{id:string;title:string;profile:string;thumb?:string;restricted?:boolean;number?:number;duration?:string;series?:string}>
 }
+export type AccountSite='bili'|'douyin'
+export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
+export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
+export type SiteAction='inspect'|'login'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
+export type PlatformFrame={state:'loading'|'login'|'scan'|'verify'|'watch'|'unavailable';paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
 export interface Calls {
-  openProfile: [{channel:string;video?:string;series?:string;top:number}, void]
+  openPlatform: [PlatformRequest,void]
+  platformAction: [{site:AccountSite;action:SiteAction;position?:number},PlatformFrame]
+  accountState: [{site:AccountSite;verify?:boolean},AccountState]
+  signOut: [{site:AccountSite},void]
+  accountText: [{url:string},string]
+  openProfile: [{channel:string;video?:string;series?:string;top:number;linked?:boolean}, void]
   readProfile: [{advance:boolean}, ProfileCards]
   closeProfile: [undefined, void]
   storage: [undefined, StoreInfo]

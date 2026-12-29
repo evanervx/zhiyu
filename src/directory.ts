@@ -3,6 +3,7 @@ import type {ReadPage} from './media.ts'
 import {biliItem, cctvItem, dyItem, fromBiliView, durationLabel, parseJson} from './media.ts'
 import {galleryImages,validThumb} from './listing.ts'
 import {pageAddress,readPage} from './uploads.ts'
+import {douyinStats} from './statistics.ts'
 
 export type ChannelFields=Pick<Channel,'name'|'age'|'topics'|'desc'|'style'>
 export type Directory={added:Channel[];edits:Record<string,ChannelFields>;removed:string[]}
@@ -109,7 +110,7 @@ export async function identify(input:string,channels:Channel[],read:ReadPage,exp
     const channel:Channel=known||{...suggestion(d.author.nickname),id:'user-d-'+profile,site:'douyin',profile}
     const picture=d.video?.cover?.url_list?.find(validThumb)
     if(validThumb(picture))galleryImages.set(id,picture)
-    const episode:Episode={id,title:clean(d.desc,165)||'分享作品',duration:durationLabel(d.video?.duration/1000),profile}
+    const episode:Episode={id,...douyinStats(d),title:clean(d.desc,165)||'分享作品',duration:durationLabel(d.video?.duration/1000),profile}
     return {channel,episode,parts:[episode],isNew:!known}
   }
   if(h==='tv.cctv.com'){

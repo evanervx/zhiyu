@@ -5,7 +5,8 @@ import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
 import { Library, rangeOf } from './library.ts'
-import {openProfile,readProfile,closeProfile} from './profile.ts'
+import {accountState,accountText,signOut} from './accounts.ts'
+import {openPlatform,platformAction,openProfile,readProfile,closeProfile} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
 import type { Media, PlayerRequest } from '../src/types.ts'
 
@@ -136,6 +137,11 @@ app.whenReady().then(()=>{
     if(event.senderFrame!==windowRef?.webContents.mainFrame || event.senderFrame?.url!==ORIGIN+'/index.html')throw Error('无效请求')
     try{
       switch(method) {
+        case 'accountState': return await accountState(p.site,p.verify===true)
+        case 'accountText': return await accountText(p.url)
+        case 'signOut': closeProfile();return await signOut(p.site)
+        case 'openPlatform': return openPlatform(windowRef!,p)
+        case 'platformAction': return await platformAction(p)
         case 'openProfile': return openProfile(windowRef!,p)
         case 'readProfile': return await readProfile(p.advance)
         case 'closeProfile': return closeProfile()

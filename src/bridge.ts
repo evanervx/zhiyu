@@ -1,6 +1,7 @@
 import type { Call, NativeEvent, Quality, Target, Variant } from './types'
 import { mp4Height, qualityChoices } from './playback'
 import { biliProbe } from './media'
+import {biliAccountRequest} from './platform'
 type ResponseCallback = (id:string, ok:boolean, data:any)=>void
 declare global{
   interface Window {
@@ -31,7 +32,44 @@ export const call:Call=(async (op:string,params?:any)=>{
     window.ZhiyuAndroid!.invoke(id,op,JSON.stringify(params||{}))
   })
 }) as Call
-export const read=(url:string)=>call('text',{url})
+let linkedBili=false
+export function setBiliSession(enable:boolean){linkedBili=enable}
+function expired(){
+  if(!linkedBili)return
+  linkedBili=false
+  window.dispatchEvent(new CustomEvent('site-expired',{detail:'bili'}))
+}
+export async function read(url:string){
+  const guest=()=>call('text',{url})
+  if(!linkedBili||!biliAccountRequest(url))return guest()
+  let text:string
+  try{text=await call('accountText',{url})}catch(err){
+    if(errorMessage(err).includes('登录已失效'))expired()
+    return guest()
+  }
+  if(!linkedBili)return guest()
+  // Respect all explicit restrictions. An unavailable session can still play
+  // ordinary public media, without sending login information to a delivery host.
+  try{
+    const result=JSON.parse(text)
+    if(result.code===-101){
+      expired()
+      return guest()
+    }
+    if(url.includes('/playurl?')&&result.code===0){
+      const p=result.data
+      const requested=Number(new URL(url).searchParams.get('qn'))
+      if(p&&!p.is_preview&&!p.need_vip&&!p.need_pay&&!p.drm_type&&p.quality>0&&p.quality<requested){
+        try{
+          const alt=await guest()
+          const other=JSON.parse(alt)
+          if(other.code===0&&other.data?.quality>p.quality&&other.data.quality<=requested)return alt
+        }catch{}
+      }
+    }
+  }catch{throw Error('平台未返回有效节目资料')}
+  return text
+}
 // Only inspect other renditions when the viewer opens the menu. The playing
 // rendition already has reliable dimensions from the actual video decoder.
 export function getChoices(id:string,variants:Variant[],served:Quality,pixels:string){

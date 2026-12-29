@@ -38,7 +38,7 @@ const licenses=['react','react-dom','scheduler','lucide-react','hls.js'].map(dep
 })
 const photos=JSON.parse(fs.readFileSync('public/photography.json','utf8')).map(p=>p.by+'  '+p.link)
 const credits=[
-  '知屿 · 第三方组件与主题摄影\n\nAndroidX Media3 / DocumentFile, Kotlin, OkHttp and Okio are used by the Android client. Apache License 2.0 is included in apache-2.0.txt. The Windows distribution includes Electron and Chromium notices alongside the executable.',
+  '知屿 · 第三方组件与主题摄影\n\nAndroidX Media3 / DocumentFile / WebKit, Kotlin, OkHttp and Okio are used by the Android client. Apache License 2.0 is included in apache-2.0.txt. The Windows distribution includes Electron and Chromium notices alongside the executable.',
   ...licenses,
   '栏目图和头像取自对应作者、视频或节目的公开页面，来源见 posters.json。图片归原权利人所有，仅供家庭识别节目。',
   'Theme photographs are credited to the following Unsplash contributors. https://unsplash.com/license\n\n'+photos.join('\n')
@@ -46,7 +46,8 @@ const credits=[
 fs.writeFileSync('dist/ui/NOTICE.txt',credits.join('\n\n---------------------------\n\n')+'\n')
 const cfg={bundle:true,logLevel:'info',legalComments:'eof',minify:true,define:{'process.env.NODE_ENV':'"production"'}}
 await Promise.all([
+  build({...cfg,entryPoints:['src/platform-page.js'],format:'iife',globalName:'ZhiyuSite',target:['chrome76'],outfile:'dist/ui/platform-page.js'}),
   build({...cfg,entryPoints:['src/author-page.js'],format:'iife',globalName:'ZhiyuRead',target:['chrome76'],outfile:'dist/ui/author-reader.js'}),
   build({...cfg,entryPoints:['src/app.tsx'],target:['chrome76'],outfile:'dist/ui/app.js',jsx:'automatic',charset:'utf8'}),
-  build({...cfg,entryPoints:['desktop/main.ts','desktop/preload.ts'],platform:'node',format:'cjs',external:['electron'],target:['node22'],outdir:'dist/desktop',outExtension:{'.js':'.cjs'}})
+  build({...cfg,entryPoints:['desktop/main.ts','desktop/preload.ts','desktop/site-reader.js'],platform:'node',format:'cjs',external:['electron'],target:['node22'],outdir:'dist/desktop',outExtension:{'.js':'.cjs'}})
 ])

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react'
 import {Home, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
   ListVideo, Check, Download, Pause, ArrowUpRight, BookmarkCheck, HardDrive, Usb, RefreshCw,
-  Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film} from 'lucide-react'
+  Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film, Ellipsis} from 'lucide-react'
+import {PageStats,VideoLine} from './video-details'
 import {target} from './bridge'
 import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs,channels} from './catalog'
 import {postCount} from './uploads'
@@ -134,7 +135,7 @@ export function Card({c,n,open,focus,selected,progress,episode,cover,place,initi
     <div className="byline">
       {artwork[c.id]?.avatar&&<img loading="lazy" className="avatar" src={artwork[c.id].avatar} alt=""/>}
       <div><b>{resume?episode.title:c.name}</b>
-        <small>{resume?c.name:c.pending?topics[c.topics[0]]:!n?'待添加作品':'已收录 '+n+((c.source||c.site)==='cctv'?' 集':' 条')}<em>·</em>{c.age}+</small>
+        <small>{resume?c.name:c.pending?topics[c.topics[0]]:!n?'待添加作品':'已收录 '+n+((c.source||c.site)==='cctv'?' 集':' 条')}<em>·</em>{c.age}+</small>{resume&&<VideoLine ep={episode}/>}
       </div>
     </div>
   </button>
@@ -195,9 +196,9 @@ export function StatusIcon({job}:{job?:Job}){
   if(job?.state==='paused'||job?.state==='failed')return <RotateCcw/>
   return <ArrowDownToLine/>
 }
-export function Info({c,e,episodes,reference,favorite,toggle,play,download,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
+export function Info({c,e,episodes,reference,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
   c:Channel;e?:Episode;episodes:Episode[];reference?:number;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
-  download:(ep:Episode)=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
+  download:(ep:Episode)=>void;details:(ep:Episode)=>void;fill:(rows:Episode[])=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
   history:Record<string,Progress>;choose:Action;chosen:boolean;ageAllowed:boolean
 }){
   const size=20
@@ -311,17 +312,21 @@ export function Info({c,e,episodes,reference,favorite,toggle,play,download,extra
         <button className="round" disabled={batch>=pages-1} data-key="next" aria-label="下一页" onClick={()=>turn(batch+1)}><ChevronRight/></button>
       </div>}
       {!shown.length&&<Empty icon="search" text="本栏没有匹配的节目"/>}
+      {site==='douyin'&&<PageStats rows={shown.slice(size*batch,size*batch+size)} fill={fill}/>}
       <div className="episodes">
         {shown.slice(size*batch,size*batch+size).map((ep,i)=>{
           const j=jobs[ep.id], progress=history[ep.id]
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
             <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
               <EpisodePic ep={ep} c={c}/>
-              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b>
+              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
                 {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
               </div>
             </button>
-            <button className={'round '+(j?.state==='done'?'gold':'')} aria-label={downloadAction(j)+' '+ep.title} title={downloadAction(j)} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>
+            <div className="ep-tools">
+              <button className={'round '+(j?.state==='done'?'gold':'')} aria-label={downloadAction(j)+' '+ep.title} title={downloadAction(j)} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>
+              <button className="round" title="节目资料" data-key={'info-'+ep.id} aria-label={'节目资料 '+ep.title} onClick={()=>details(ep)}><Ellipsis/></button>
+            </div>
           </div>
         })}
       </div>
@@ -350,7 +355,7 @@ export function Downloads({list,items,disk,choose,activate,remove,play,go}:{
         const done=j.state==='done'
         return <div key={j.id} className="download-row">
           <button data-key={'local-'+j.id} className="ep-main" onClick={()=>done?play(items[j.id]):activate(j)}>
-            <EpisodePic ep={e} c={c}/><div><small>{c.name}{done&&' · '+metric(j.bytes)}</small><b>{e.title}</b>
+            <EpisodePic ep={e} c={c}/><div><small>{c.name}{done&&' · '+metric(j.bytes)}</small><b>{e.title}</b><VideoLine ep={e}/>
             {done?<small className="gold">{tv?'已存入 U 盘 · 离线可看':'已下载 · 离线可看'}</small>:<Transfer job={j}/>}
           </div></button>
           <button className="round" data-key={'action-'+j.id} aria-label={done?'离线播放':downloadAction(j)} onClick={()=>done?play(items[j.id]):activate(j)}>{done?<Play fill="currentColor"/>:<StatusIcon job={j}/>}</button>

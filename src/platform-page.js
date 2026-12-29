@@ -1,0 +1,107 @@
+// Executed only inside the chosen provider page, without an application bridge.
+// Never read form fields, QR payloads, browser storage or media URLs. Use the
+// player's ordinary, enabled menu entries and return only playback measurements.
+export function inspect({site,video,page,action,position}) {
+  const bili=site==='bili'
+  const root=bili?'https://www.bilibili.com':'https://www.douyin.com'
+  const path=location.pathname.replace(/\/$/,'')
+  const bad={state:'unavailable'}
+  if(!bili&&site!=='douyin')return bad
+  const login=bili&&!video&&location.origin==='https://passport.bilibili.com'
+  if(!login&&location.origin!==root)return bad
+  if(video&&(path!=='/video/'+video||bili&&Number(new URL(location.href).searchParams.get('p')||1)!==(page||1)))return bad
+  const visible=e=>{
+    const box=e.getBoundingClientRect()
+    const style=getComputedStyle(e)
+    return box.width>0&&box.height>0&&box.top<innerHeight&&box.left<innerWidth&&box.bottom>0&&box.right>0&&
+      style.display!=='none'&&style.visibility!=='hidden'
+  }
+  const find=(selector,test)=>[...document.querySelectorAll(selector)].find(el=>test(el)&&visible(el))
+  const label=el=>(el.innerText||'').trim().replace(/\s+/g,' ')
+  const frameText=(document.body?.innerText||'').slice(0,1800)
+  if(/安全验证|验证码中间页|请完成下列验证|请完成安全验证|拖动滑块/.test(document.title+' '+frameText))return {state:'verify'}
+  if(!video){
+    const scan=find('.login-scan__qrcode,[class*="qrcode"],[class*="qr-code"],[class*="QRCode"]',el=>el.clientWidth>88)
+    if(scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText))return {state:'scan'}
+    if(!bili){
+      if(/验证码登录|密码登录|登录即代表/.test(frameText))return {state:'login'}
+      const loginControl=el=>!el.closest('form,a,[role="dialog"],[aria-disabled="true"],[disabled]')&&label(el)==='登录'
+      const button=find('button,[role="button"]',loginControl)||find('div,span',el=>{
+        // The desktop site may render the header control as nested divs.
+        const b=el.getBoundingClientRect()
+        return b.top<115&&b.top>=0&&b.width<150&&b.height<=65&&el.childElementCount<3&&loginControl(el)
+      })
+      if(!button)return {state:'loading'}
+      // Only display the site's login dialog. Never submit a login form.
+      if(action==='login'){
+        const box=button.getBoundingClientRect()
+        const target=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)
+        if(target&&button.contains(target)&&!target.closest('form,a,[role="dialog"],[disabled]')){
+          target.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,clientX:box.left+box.width/2,clientY:box.top+box.height/2}))
+          target.dispatchEvent(new MouseEvent('mouseenter'))
+          if(target.isConnected&&typeof target.click==='function')target.click()
+        }
+      }
+    }
+    return {state:'login'}
+  }
+  if(/当前视频不存在|视频已删除|视频已失效|稿件已失效|抱歉，出错了/.test(frameText))return bad
+  // Only an explicit publication timestamp on the selected Douyin post is
+  // accepted. Never infer one from an upload ID or a relative comment date.
+  const time=!bili&&/发布时间[：:]\s*(\d{4})-(\d\d)-(\d\d)\s+(\d\d):(\d\d)/.exec(frameText)
+  let published
+  if(time&&+time[4]<24&&+time[5]<60){
+    const t=Date.UTC(+time[1],+time[2]-1,+time[3],+time[4],+time[5])
+    if(Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===time.slice(1,4).join('-'))published=t/1000-28800
+  }
+  const loginRequired=/登录后(?:可|即)?观看|请先登录后观看|登录后继续观看|请登录后继续观看/.test(frameText)
+  const v=[...document.querySelectorAll('video')].filter(visible).sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0]
+  if(!v||v.clientWidth<120)return {state:'loading',published,loginRequired}
+  const result={state:'watch',published,loginRequired,position:v.currentTime||0,duration:Number.isFinite(v.duration)?v.duration:0,
+    paused:v.paused,width:v.videoWidth||0,height:v.videoHeight||0}
+  if(action==='toggle'){
+    if(v.paused)v.play().catch(()=>{})
+    else v.pause()
+  }
+  if(action==='hide')v.pause()
+  if(['forward','rewind','seek'].includes(action)&&result.duration>0){
+    const target=action==='seek'?Number(position):result.position+(action==='forward'?10:-10)
+    if(Number.isFinite(target))v.currentTime=Math.max(0,Math.min(result.duration-0.2,target))
+  }
+  if(action==='best'){
+    // Limit both the trigger and all choices to this player's controls.
+    // Never click similar text from recommendations, ads, comments or forms.
+    const player=v.closest(bili?'.bpx-player-container,#bilibili-player':'.xgplayer,[data-e2e="feed-video"],#douyin-player')
+    const controls=player?.querySelector(bili?'.bpx-player-ctrl-quality, [aria-label="清晰度"]':
+      'xg-controls,.xgplayer-controls,[data-e2e="video-player-controls"],[class*="player-controls"]')
+    if(!controls||!visible(controls))return {...result,quality:'unknown'}
+    const trigger=bili?controls:[...controls.querySelectorAll('button,[role="button"],[data-e2e*="quality"],[class*="quality"],[class*="clarity"],span,div')]
+      .find(el=>el.childElementCount<3&&visible(el)&&/^(智能|高清|超清|标清|原画|[0-9]+P)$/.test(label(el)))
+    if(!trigger)return {...result,quality:'unknown'}
+    trigger.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
+    trigger.dispatchEvent(new MouseEvent('mouseenter'))
+    const choices=[]
+    const rows=controls.querySelectorAll(bili?'.bpx-player-ctrl-quality-menu-item,[role="option"],[role="listitem"],li':
+      'li,[role="option"],[class*="quality"],[class*="clarity"],div,span')
+    for(const el of rows){
+      if(el===trigger||el.contains(trigger)||el.childElementCount>4||!visible(el)||el.closest('a,form,[role="dialog"]'))continue
+      const text=label(el)
+      if(text.length>40)continue
+      const m=/^(?:(?:高清|超清|标清|原画)\s*)?(4K|2160P|1440P|1080P|720P|540P|480P|360P)(?:\s*(?:超高清|高清|准高清|高码率|标清|流畅|60帧))?(?:\s*(?:登录即享|大会员|会员))?$/i.exec(text)
+      if(!m)continue
+      const row=el.closest('li,[role="option"],[role="listitem"],.bpx-player-ctrl-quality-menu-item')||el
+      const context=label(row)+' '+(row.getAttribute('title')||'')+' '+(row.getAttribute('aria-label')||'')
+      const locked=el.closest('[aria-disabled="true"],[disabled],[class*="locked"],[class*="disabled"]')||
+        row.querySelector('[class*="vip"],[class*="lock"]')||/登录|会员|专属|付费|试看|购买/.test(context)
+      const height=m[1].toUpperCase()==='4K'?2160:parseInt(m[1],10)
+      choices.push({el,height,locked})
+    }
+    const top=choices.filter(x=>!x.locked&&x.height>Math.min(result.width,result.height))
+      .sort((a,b)=>b.height-a.height)[0]
+    if(top){
+      top.el.click()
+      result.quality='requested'
+    }else result.quality=choices.some(x=>x.locked&&x.height===1080)?'locked':choices.length?'current':'unknown'
+  }
+  return result
+}

@@ -9,8 +9,8 @@ android {
         applicationId "cn.zhiyu.family"
         minSdk 24
         targetSdk 35
-        versionCode 6
-        versionName "0.3.2"
+        versionCode 7
+        versionName "0.3.3"
         testInstrumentationRunner "cn.zhiyu.family.OfflineInstrumentation"
     }
     flavorDimensions += 'device'
@@ -41,6 +41,7 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
     implementation 'androidx.media3:media3-ui:1.6.1'
     implementation 'androidx.media3:media3-datasource-okhttp:1.6.1'
+    implementation 'androidx.webkit:webkit:1.13.0'
     implementation 'androidx.documentfile:documentfile:1.0.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     testImplementation 'junit:junit:4.13.2'

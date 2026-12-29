@@ -1,0 +1,49 @@
+.account-setting.setting{display:block}
+.account-setting.setting>small{font-size:.8rem;margin:.82rem 0 0;color:#9baabd}
+.connected-sites{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1rem}
+.connection,.site-actions,.site-name small,.portal-bar,.portal-buttons,.portal-text{display:flex;align-items:center}
+.connection{border-radius:1rem;gap:.78rem;padding:.92rem 1rem;background:#0d1623;border:1px solid #ffffff0b}
+.site-name{flex:1;min-width:0}
+.site-name b{font-weight:550;line-height:1.4}
+.site-name small{font-size:.77rem;gap:.34em}
+.site-name small.ready{color:#8fd5bf}
+.site-name small svg{width:1.07em;height:1.07em}
+.site-mark{display:grid;place-items:center;width:2.45rem;height:2.45rem;border-radius:.78rem;flex:none;font-size:1.15rem;font-weight:750}
+.site-mark.bili{color:#98dff7;background:#153445}
+.site-mark.douyin{color:#e6effa;background:#242b3e;text-shadow:-1px 0 #33c5c2,1px 1px #f05878}
+.site-actions{gap:.35rem}
+.site-actions .round svg{width:1.15rem;height:1.15rem}
+.portal-bar{padding:.65rem clamp(.8rem,2vw,2rem);background:#131e2b;justify-content:space-between;gap:.7rem;min-height:3.95rem}
+.portal-text{min-width:0;gap:.8rem}
+.portal-copy{min-width:0}
+.portal-copy b,.portal-copy small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.portal-copy small{font-size:.8rem}
+.portal-buttons{gap:.4rem;flex:none}
+.portal-bar .compact{padding:0 .9rem}
+.portal-bar .round{width:2.35rem;height:2.35rem}
+.portal-error{max-width:31rem;margin:18vh auto 0;text-align:center;padding:0 1rem}
+.portal-error p{margin:1rem auto;color:var(--muted)}
+@media(max-width:900px){
+  .connected-sites{grid-template-columns:1fr}
+  .portal-text .site-mark{display:none}
+}
+@media(max-width:700px){
+  .connected-sites{gap:.65rem}
+  .connection{padding:.72rem;gap:.58rem}
+  .site-mark{width:2.1rem;height:2.1rem}
+  .site-name small{line-height:1.25!important}
+  .site-actions .compact{font-size:.82rem;padding:0 .7rem;height:2.35rem}
+  :root:not([data-device=tv]) .portal-bar{flex-wrap:wrap;gap:.46rem}
+  :root:not([data-device=tv]) .portal-bar .portal-text{width:100%}
+  :root:not([data-device=tv]) .portal-buttons{width:100%;justify-content:flex-end;gap:.22rem}
+  .portal-bar .compact{padding:0 .6rem;height:2.3rem}
+  .portal-bar .round{height:2.15rem;width:2.15rem}
+  :root:not([data-device=tv]) .portal-buttons{flex-wrap:wrap}
+  :root:not([data-device=tv]) .portal-bar{padding:.55rem .65rem}
+  :root:not([data-device=tv]) .portal-buttons .compact{font-size:.82rem;padding:0 .55rem}
+  :root:not([data-device=tv]) .portal-buttons .compact svg{display:none}
+}
+@media(max-width:380px){
+  .connection .site-mark{display:none}
+  .portal-bar .compact svg{display:none}
+}

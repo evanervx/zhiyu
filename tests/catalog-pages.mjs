@@ -38,13 +38,13 @@ try{
         }
         if(expected>1&&button('batch-'+n)?.getAttribute('aria-current')!=='page')throw Error('page '+n)
         const rows=[...document.querySelectorAll('.episodes .ep')]
-        result.push(rows.map(el=>[el.querySelector('.ep-main').dataset.key,el.querySelector('.round').dataset.key,el.querySelector('b').textContent]))
+        result.push(rows.map(el=>[el.querySelector('.ep-main').dataset.key,el.querySelector('.round').dataset.key,el.querySelector('b').textContent,el.querySelector('[data-key^="info-"]').dataset.key,!!el.querySelector('.video-line')?.textContent.trim()]))
       }
       if(button('next')&&!button('next').disabled)throw Error('unexpected further pages')
       return result
     },Math.ceil(rows.length/20))
     for(const [n,batch] of shown.entries()){
-      const reference=rows.slice(n*20,(n+1)*20).map(r=>['episode-'+r.id,'get-'+r.id,r.title])
+      const reference=rows.slice(n*20,(n+1)*20).map(r=>['episode-'+r.id,'get-'+r.id,r.title,'info-'+r.id,true])
       assert.deepEqual(batch,reference,c.name+' page '+(n+1))
       pages++
       episodes+=batch.length
@@ -53,5 +53,5 @@ try{
   }
   assert.equal(episodes,Object.values(programs).flat().length)
   assert.deepEqual(issues,[])
-  console.log('PASS',channels.length,'channels,',pending,'reserved,',pages,'pages,',episodes,'episode labels and control IDs')
+  console.log('PASS',channels.length,'channels,',pending,'reserved,',pages,'pages,',episodes,'episode labels, metadata and control IDs')
 }finally{await browser.close()}

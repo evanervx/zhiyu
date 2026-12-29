@@ -31,12 +31,14 @@ import java.util.concurrent.TimeUnit
  */
 class OfflineInstrumentation:Instrumentation(){
     private var treeCheck=false
+    private var accountCheck=false
     private val report=StringBuilder()
     private val provider="com.android.externalstorage.documents"
     private val docId="primary:Movies/ZhiyuQA"
     override fun onCreate(args:Bundle?){
         super.onCreate(args)
         treeCheck=args?.getString("tree")=="yes"
+        accountCheck=args?.getString("accounts")=="isolated"
         start()
     }
     private fun pass(test:String){
@@ -59,6 +61,7 @@ class OfflineInstrumentation:Instrumentation(){
                 check(runCatching{Network.check(target,"bili")}.isFailure)
             }
             pass("Bilibili same-file redirect restriction")
+            if(accountCheck)checkLocalAccounts(app)
             Transfers.init(app)
             if(app.isTv()){
                 check(!Storage.info(app).getBoolean("writable"))
@@ -85,6 +88,37 @@ class OfflineInstrumentation:Instrumentation(){
         }catch(e:Throwable){
             finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream","\n"+report.toString()+"FAILED "+e.stackTraceToString().take(2000))})
         }
+    }
+    // Explicit opt-in only. Empty, disconnected test emulator without a user's
+    // browser state. No website is opened and no authentication request is made.
+    private fun checkLocalAccounts(app:Context){
+        val network=app.getSystemService(android.net.ConnectivityManager::class.java)
+        check(network.activeNetwork==null){"Disconnect the test AVD before running account fixtures"}
+        val sites=listOf("bili","douyin")
+        val origins=mapOf("bili" to "https://api.bilibili.com/","douyin" to "https://www.douyin.com/")
+        val jars=mutableMapOf<String,android.webkit.CookieManager>()
+        runOnMainSync{
+            for(site in sites)jars[site]=PlatformAccounts.manager(site)
+        }
+        fun state(site:String)=PlatformAccounts.state(jars.getValue(site),site,false)
+        fun complete(action:((Boolean)->Unit)->Unit){
+            val latch=CountDownLatch(1)
+            var result=false
+            runOnMainSync{action{ok->result=ok;latch.countDown()}}
+            check(latch.await(12,TimeUnit.SECONDS)&&result)
+        }
+        for(site in sites)check(state(site)=="guest"&&jars.getValue(site).getCookie(origins.getValue(site)).isNullOrEmpty())
+        for(site in sites){
+            val name=if(site=="bili")"SESSDATA" else "sessionid"
+            complete{done->jars.getValue(site).setCookie(origins.getValue(site),"$name=isolated-fixture; Path=/; Secure; HttpOnly"){done(it)}}
+            check(state(site)=="local")
+        }
+        check(runCatching{PlatformAccounts.accountText(jars.getValue("bili"),"https://invalid.invalid/")}.isFailure)
+        complete{done->PlatformAccounts.signOut("bili",done)}
+        check(state("bili")=="guest"&&state("douyin")=="local")
+        complete{done->PlatformAccounts.signOut("douyin",done)}
+        check(state("douyin")=="guest")
+        pass("isolated app markers, rejected destination and per-site sign-out")
     }
     private fun testTree(ctx:Context){
         val start=Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
