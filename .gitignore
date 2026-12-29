@@ -14,3 +14,22 @@ android/local.properties
 *.keystore
 .env
 .DS_Store
+
+# Local configuration, login state and private keys
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+*.dpapi
+*.local.properties
+Thumbs.db
+
+# Standalone Git project and exported films
+/zhiyu-promo/
+/宣传片/
+/宣传片-新配乐/
+
+# Local snapshots
+*.bundle
