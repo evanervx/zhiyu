@@ -34,6 +34,11 @@ test('Douyin distinguishes QR creation from scan checks on first-party routes',(
   assert.equal(douyinQrStage('https://sso.douyin.com/qrcode/get'),'create')
   assert.equal(douyinQrStage(read.replace('get_qrcode','check_qrcode')),'check')
   assert.equal(douyinQrStage('https://www.douyin.com/passport/qr_code/check/'),'check')
+  for (const alt of ['check_qrconnect','check_qr_connect','qrconnect/check']){
+    assert.equal(douyinQrStage(read.replace('get_qrcode',alt)),'check')
+    assert.equal(douyinQrStage(read.replace('get_qrcode',alt+'_log')),undefined)
+    assert.equal(douyinQrStage(read.replace('get_qrcode',alt).replace('www.douyin.com','douyin.com.invalid')),undefined)
+  }
   for(const value of [read.replace('.com/','.com.invalid/'),read.replace('https:','http:'),
     read.replace('www.','u@www.'),read.replace('get_qrcode','check_qrcode_log'),read.replace('get_qrcode','log'),
     'https://www.douyin.com/?next=/get_qrcode/', 'https://notdouyin.com/get_qrcode/',null])assert.equal(douyinQrStage(value),undefined)

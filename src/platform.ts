@@ -7,7 +7,7 @@ export function douyinQrStage(raw:string){
     const u=new URL(raw)
     if(u.protocol!=='https:'||u.port||u.username||u.password||!/(^|\.)douyin\.com$/.test(u.hostname))return
     if(/\/(?:get_qrcode|get_qr_code|qrcode\/get|qrcode\/create|qr_code\/get)\/?$/.test(u.pathname))return 'create'
-    if(/\/(?:check_qrcode|check_qr_code|qrcode\/check|qr_code\/check)\/?$/.test(u.pathname))return 'check'
+    if(/\/(?:check_qrcode|check_qr_code|check_qrconnect|check_qr_connect|qrcode\/check|qr_code\/check|qrconnect\/check)\/?$/.test(u.pathname))return 'check'
   }catch{}
 }
 export function accountSite(input:unknown):AccountSite{

@@ -1,10 +1,18 @@
 # 知屿 · 家庭通识影馆
 
-家庭试用版，Windows 0.3.8，Android 0.3.7。电视独立联网，下载视频和临时视频仅使用可识别、可写的 U 盘。手机和平板使用本机应用私有目录。Windows 为 x64 便携包，解压后运行「知屿.exe」，本地数据另存到当前用户的应用数据目录。每台设备独立，不需要 NAS、局域网服务器或平台客户端。
+家庭试用版，Windows 0.3.9，Android 0.3.7。电视独立联网，下载视频和临时视频仅使用可识别、可写的 U 盘。手机和平板使用本机应用私有目录。Windows 为 x64 便携包，解压后运行「知屿.exe」，本地数据另存到当前用户的应用数据目录。每台设备独立，不需要 NAS、局域网服务器或平台客户端。
 
 使用方法见 [使用说明](使用说明.txt)。仓库不含节目视频、用户凭据或发布签名。安装目录、隐藏构建目录和签名材料不应随源码压缩包分发。
 
-## 0.3.8 Windows 抖音登录
+## 0.3.9 Windows 抖音登录
+
+- Windows 新登录默认使用知屿内的 [Microsoft Edge WebView2](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/) 窗口。手机确认后保持窗口打开，官网需要安全验证时请在窗口内完成。知屿不代点登录、不自动刷新、不发短信，不读取二维码图像、密码或验证码。登录页不提供应用接口。
+- 官方登录页和已连接后的抖音作者页、作品原网页共用知屿独立的本机 WebView2 配置。登录组件只向主程序报告本机状态，不复制会话到 Electron、系统浏览器或其他应用。「已保存登录状态」仅表示已检测到本地会话。平台实际授权与视频清晰度、保存权限要分别核对。
+- 旧版已登录的抖音账号可继续使用原分区。退出时同时清除知屿里这两种抖音配置的登录数据。B 站分区、日常版的离线目录和 Android 包均沿用原有方式。测试版使用独立目录，不向日常版导入登录。
+- 新窗口只观察取码、查询等请求的状态和本机会话变化。识别到 HTTP 429 后暂停重开，保留窗口供本人处理。若官网用普通响应显示「访问太频繁」或「二维码失效」，以页面提示为准，请勿连续刷新。主程序缺少配套文件或无法启动引擎时会提示检查 WebView2，不自动切换到系统浏览器。
+- 运行环境需有 Windows x64、.NET Framework 4.8 和 [WebView2 运行时](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/)。运行时由系统提供，分发方式见[微软文档](https://learn.microsoft.com/zh-cn/microsoft-edge/webview2/concepts/distribution)。
+
+## 0.3.8 Windows 抖音登录（旧版）
 
 - 仅 Windows 的抖音登录使用独立子窗口。沿用知屿的抖音持久分区，不导入其他应用的登录信息。窗口内不提供知屿的本地接口，重复打开只激活现有窗口。B 站、节目播放和作者页继续沿用原来的显示方式。
 - 扫码标题与空白占位不会触发可扫码提示。分开显示手机确认、接收结果、取消、失效、需验证码和安全验证。对官网短时显示的频率提示只在当前页面记住状态，区分取码与查询扫码结果时的 HTTP 429。
@@ -23,8 +31,8 @@
 
 - 在设置里连接或退出当前设备的哔哩哔哩、抖音账号。官方登录页不暴露知屿的应用接口。Windows 各平台使用独立分区。Android 支持独立 WebView 配置时按平台隔离，否则按域处理退出。本机另存是否已连接和抖音登录暂停的截止时间。B 站可核对登录有效性，抖音只确认应用中是否保留会话。
 - 账号权限只用于应用内官方网页，以及 B 站固定的本人状态、节目资料和单集画质请求。认证信息不发送给媒体分发域名。用户无需复制凭据。访客仍可用原有公开片源。点击播放始终留在知屿，按授权片源播放，无法播放时给出原因。只有主动选择节目资料里的「查看原网页」才会打开平台作品页，点「知屿播放」可以切回。画面尺寸取实际解码结果。付费、验证、平台限制以及设备兼容性都会影响可用性。下载需独立满足保存权限、支持的格式与完整性要求。
-- 抖音登录使用官方首页。窗口变化仅调整显示区域。知屿不会自动点登录、刷新二维码或发送短信。页面有可识别的登录选项时，用户可点「验证码」或「密码」切换官方页签。Windows 的「核对登录状态」和 Android 的「已完成登录」只核对本机状态。进入页面和主动请求后，知屿的刷新按钮暂停 10 秒。
-- 区分安全验证、二维码过期、页面访问频繁，以及二维码请求单独返回 HTTP 429。限流时优先保留可用表单并暂停刷新。若主页面受限或无其他登录入口，返回设置。本机暂停重新打开 60 秒，重启时保留剩余时间，结束后不会自动重试。平台恢复时间未知。
+- Android 与旧版窗口的抖音登录使用官方首页。窗口变化仅调整显示区域。知屿不会自动点登录、刷新二维码或发送短信。页面有可识别的登录选项时，用户可点「验证码」或「密码」切换官方页签。Windows 的「核对登录状态」和 Android 的「已完成登录」只核对本机状态。进入页面和主动请求后，知屿的刷新按钮暂停 10 秒。
+- Android 与旧版窗口区分安全验证、二维码过期、页面访问频繁，以及二维码请求单独返回 HTTP 429。限流时优先保留可用表单并暂停刷新。若主页面受限或无其他登录入口，返回设置。本机暂停重新打开 60 秒，重启时保留剩余时间，结束后不会自动重试。平台恢复时间未知。
 - 标题下显示日期和可用计数，点「…」查看详情或核对最新资料。B 站按 BV 号汇总，分集不重复计数。抖音公开页的视频播放量为零时按缺失处理，点赞单列。央视优先用节目页时间，缺失时仅显示地址所含的日期。所有时间按北京时间显示。
 - 片库快照在 `src/video-info.json`，只包含作品 ID、时间、计数和采集时间，不影响原片单和顺序。播放、下载、更新作品、查看详情或主动补全本页时按作品及作者校验。补全日期每次至多 20 条，允许取消，验证或访问受限时停止。最近 3,500 条更新另存本机，断网时使用本地资料。未取得的统计保留空缺。
 - 对应的实现位于 `src/portal.tsx`、`src/platform-page.js`、`src/account-ui.tsx`、`desktop/accounts.ts`、`PlatformAccounts.kt`、`src/statistics.ts` 和 `src/video-data.ts`。
@@ -59,12 +67,14 @@
 
 ## 在 Windows 上构建
 
-推荐 PowerShell 7、Node.js 24 和 npm。以下命令从项目根目录运行。新解压的源码需先安装锁定依赖。首次安装 Electron 与 Android 工具链需要可用的依赖源。
+Windows 登录组件的构建需要 PowerShell 7（pwsh.exe）和 .NET Framework 的 64 位 C# 编译器。推荐 Node.js 24 和 npm。首次构建使用 `-FetchSdk` 获取[锁定的 WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50)，校验 SHA-512 后保存在 `.tools/webview2/`。后续构建可离线使用该文件。以下命令从项目根目录运行。新解压的源码需先安装锁定依赖。首次安装 Electron 与 Android 工具链需要可用的依赖源。
 
 ```powershell
 npm.cmd ci
 npm.cmd run typecheck
 npm.cmd run build
+npm.cmd run build:webview2 -- -FetchSdk
+npm.cmd run test:webview2
 npm.cmd test
 npm.cmd run test:ui
 node tests/layout.mjs
@@ -74,7 +84,7 @@ npm.cmd run dev
 
 界面测试使用本机 Microsoft Edge，在临时页面模拟设备类型和存储状态，拦截远程内容，验证布局与操作。Windows 测试使用隔离的用户目录。`tests/catalog-pages.mjs` 会翻遍各栏目的选集页，逐项核对标题、节目资料、播放键和下载键的作品编号。构建界面使用项目内的片单和主题图，无需执行任何采集命令。
 
-运行 `node tests/windows-accounts.mjs` 检查 Windows 平台分区、固定请求、退出和重载。只用临时配置、本地响应和模拟标记。Android 端可在空白、断网的测试模拟器上为下方的 `am instrument` 命令添加 `-e accounts isolated`。这些检查不能代替本人确认登录和实际账号权限测试。
+`npm.cmd run test:webview2` 使用单独编译的离线测试组件和临时目录检查登录、验证、限制、关闭、重启、退出、作品和作者页。`node tests/pack-webview.mjs` 先在空白本机配置上核对随包组件，随后只在临时副本内加入测试组件。运行 `node tests/windows-accounts.mjs` 检查 Windows 旧版平台分区、固定请求、退出和重载。只用临时配置、本地响应和模拟标记。Android 端可在空白、断网的测试模拟器上为下方的 `am instrument` 命令添加 `-e accounts isolated`。这些检查不能代替本人确认登录和实际账号权限测试。
 
 ### Windows x64
 
@@ -83,8 +93,10 @@ npm.cmd run dev
 ```powershell
 npm.cmd run build
 npm.cmd run pack:win
-$env:ZHIYU_EXE = (Resolve-Path 'release/0.3.8/知屿-Windows-x64/知屿.exe').Path
+$env:ZHIYU_EXE = (Resolve-Path 'release/0.3.9/知屿-Windows-x64/知屿.exe').Path
 npm.cmd run test:windows
+node tests/windows-accounts.mjs
+node tests/pack-webview.mjs
 ```
 
 Windows 包未进行 Authenticode 签名。请保留可执行文件旁的资源、组件声明和许可证。不要单独复制 exe。

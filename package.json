@@ -1,6 +1,6 @@
 {
   "name": "zhiyu-family",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "知屿 · 家庭通识影馆",
   "private": true,
   "type": "module",
@@ -14,7 +14,9 @@
     "test:windows": "node tests/windows.mjs",
     "test:offline": "node tests/offline.mjs",
     "fixtures": "node tests/make-fixtures.mjs",
-    "pack:win": "node scripts/package.mjs"
+    "build:webview2": "pwsh.exe -NoProfile -NonInteractive -File scripts/build-webview2.ps1",
+    "test:webview2": "npm run build:webview2 -- -WithLocalTests && node tests/webview.mjs",
+    "pack:win": "npm run build:webview2 && node scripts/package.mjs"
   },
   "dependencies": {
     "hls.js": "1.6.15",

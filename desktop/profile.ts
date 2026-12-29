@@ -1,6 +1,7 @@
 import {MessageChannelMain,WebContentsView,session} from 'electron'
 import type {BrowserWindow,WebContents,WebPreferences} from 'electron'
 import {loginTitle,loginWindow,showLogin} from './douyin-login.ts'
+import {canUseEdge,closeEdge,isEdge,openEdge,edgeAction,edgeRead} from './douyin-edge.ts'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import path from 'node:path'
@@ -16,6 +17,7 @@ type Panel={view?:WebContentsView;popup?:BrowserWindow;web:WebContents;win:Brows
 let active:Panel|undefined
 const ui=(file:string)=>readFileSync(path.join(__dirname,'../ui',file),'utf8')
 export function closeProfile(){
+  closeEdge()
   const s=active
   active=undefined
   if(!s)return
@@ -40,10 +42,18 @@ export function openProfile(win:BrowserWindow,p:Calls['openProfile'][0]){
   if(typeof profile!=='string'||!/^MS4w[\w-]{20,160}$/.test(profile)||p.video&&!/^\d{16,22}$/.test(p.video))throw Error('作品或作者信息无效')
   const url='https://www.douyin.com/'+(p.video?'video/'+p.video:'user/'+profile)
   if(p.series&&(!p.video||typeof p.series!=='string'||p.series.length>180))throw Error('合集信息无效')
+  if(p.linked===true&&canUseEdge(false)){
+    if(active)closeProfile()
+    return openEdge({mode:'profile',profile,video:p.video,series:p.series,top:p.top})
+  }
   return showSite(win,url,{url,profile,video:p.video,series:p.series,top:p.top,linked:p.linked===true})
 }
 export function openPlatform(win:BrowserWindow,p:PlatformRequest){
   const url=platformTarget(p)
+  if(p.site==='douyin'&&canUseEdge(!p.video)){
+    if(active)closeProfile()
+    return openEdge({mode:p.video?'video':'login',video:p.video,top:p.top})
+  }
   showSite(win,url,{url,profile:'',portal:{site:p.site,video:p.video,page:p.page,top:p.top},top:p.top})
 }
 function panelBounds(win:BrowserWindow,top:number){
@@ -128,6 +138,7 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   web.loadURL(url).catch(failed)
 }
 export async function platformAction(args:Calls['platformAction'][0]){
+  if(isEdge())return edgeAction(args)
   const s=active
   if(!s?.portal||s.portal.site!==args.site)throw Error('页面已关闭')
   const {web,popup}=s
@@ -172,6 +183,7 @@ export async function platformAction(args:Calls['platformAction'][0]){
   return frame
 }
 export async function readProfile(advance:boolean){
+  if(isEdge())return edgeRead(advance)
   const s=active
   if(!s||s.portal||s.video&&!s.series)throw Error('请先打开栏目主页')
   const web=s.web

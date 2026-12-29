@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {CheckCircle2,LogOut,QrCode,RefreshCw} from 'lucide-react'
-import {call,errorMessage,restoreBiliSession,setBiliSession} from './bridge'
+import {call,errorMessage,restoreBiliSession,setBiliSession,target} from './bridge'
 import {labels} from './catalog'
 import type {AccountSite,AccountState} from './types'
 
@@ -105,7 +105,7 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
       try{localStorage.removeItem(pauseKey)}catch{}
     }
     save(site,true);apply(site,state)
-    note(labels[site]+'已连接')
+    note(site==='douyin'&&target==='windows'?'已在本机保存抖音登录状态':labels[site]+'已连接')
   }
   // A window may close just after the browser commits the login, between
   // two UI checks. Reconcile locally, also before issuing a new QR next time.
@@ -149,7 +149,7 @@ export function AccountSettings({accounts,open,confirm}:{
   }
   return <div className="setting account-setting">
     <div><strong>平台账号管理</strong>
-      <small>在官方页登录，仅在本机生效。抖音可选扫码、验证码或密码登录。</small>
+      <small>在官方页登录，仅在本机生效。{target==='windows'?'请在抖音窗口中按提示完成验证。':'抖音可选扫码、验证码或密码登录。'}</small>
     </div>
     <div className="connected-sites">
       {providers.map(site=>{

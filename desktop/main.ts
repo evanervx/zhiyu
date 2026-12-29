@@ -7,6 +7,7 @@ import { biliHeader, guardMedia, metadata, prepare, readText, remote, sample } f
 import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
 import {accountState,accountText,signOut} from './accounts.ts'
+import {bindEdge} from './douyin-edge.ts'
 import {openPlatform,platformAction,openProfile,readProfile,closeProfile} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
 import type { Media, PlayerRequest } from '../src/types.ts'
@@ -132,6 +133,7 @@ function openWindow(){
     icon:path.join(__dirname,'../ui/icon.png'),autoHideMenuBar:true,show:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webviewTag:false,devTools:!app.isPackaged}})
   windowRef=win
+  bindEdge(win)
   win.setMenu(null)
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   win.webContents.on('will-navigate',ev=>ev.preventDefault())
@@ -161,9 +163,9 @@ app.whenReady().then(()=>{
         case 'accountState': return await accountState(p.site,p.verify===true)
         case 'accountText': return await accountText(p.url)
         case 'signOut': closeProfile();return await signOut(p.site)
-        case 'openPlatform': return openPlatform(windowRef!,p)
+        case 'openPlatform': return await openPlatform(windowRef!,p)
         case 'platformAction': return await platformAction(p)
-        case 'openProfile': return openProfile(windowRef!,p)
+        case 'openProfile': return await openProfile(windowRef!,p)
         case 'readProfile': return await readProfile(p.advance)
         case 'closeProfile': return closeProfile()
         case 'jobs': return library.list()

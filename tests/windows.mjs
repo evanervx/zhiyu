@@ -4,13 +4,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const packaged=process.env.ZHIYU_EXE
+const offline=!['--public','--directory','--series'].some(flag=>process.argv.includes(flag))
 fs.mkdirSync('.tools',{recursive:true})
 const profile=fs.mkdtempSync(path.resolve('.tools','zhiyu-accept-'))
 const env={...process.env}
 delete env.ELECTRON_RUN_AS_NODE
 const application=await electron.launch({
   executablePath:path.resolve(packaged||'node_modules/electron/dist/electron.exe'),env,
-  args:[...(packaged?[]:['.']),'--mute-audio','--zhiyu-qa-hidden','--force-device-scale-factor=1','--user-data-dir='+profile],timeout:40000
+  args:[...(packaged?[]:['.']),...(offline?['--host-resolver-rules=MAP * ~NOTFOUND','--no-proxy-server','--disable-background-networking']:[]),'--mute-audio','--zhiyu-qa-hidden','--force-device-scale-factor=1','--user-data-dir='+profile],timeout:40000
 })
 const issues=[]
 let page
@@ -35,7 +36,7 @@ try{
   console.log('private library:',store.writable,profile)
   await page.waitForTimeout(700)
   await shot('windows-home')
-  if(!process.argv.includes('--public')&&!process.argv.includes('--directory')&&!process.argv.includes('--series'))await page.route('https://**',r=>r.abort())
+  if(offline)await page.route('https://**',r=>r.abort())
   await key('view-channel').click()
   assert.equal(await page.locator('.description h1').innerText(),'星球研究所')
   await key('heart').click()

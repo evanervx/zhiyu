@@ -49,6 +49,16 @@ try{
   }
   r.outputResource(pe)
   fs.writeFileSync(exe,Buffer.from(pe.generate()))
+  const native=path.join(target,'resources','zhiyu-webview')
+  fs.mkdirSync(native,{recursive:true})
+  if(fs.lstatSync(native).isSymbolicLink()||fs.realpathSync(native)!==native)throw Error('登录组件目录不能是链接')
+  const files=['ZhiyuWebView.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt']
+  for(const f of files){
+    const source=path.join('.tools','webview2','native',f)
+    fs.copyFileSync(source,path.join(native,f))
+    assert.ok(fs.readFileSync(source).equals(fs.readFileSync(path.join(native,f))),f)
+  }
+  assert.deepEqual(fs.readdirSync(native).sort(),files.sort())
   await createPackage(stage,archive)
   for(const f of ['dist/ui/app.js','dist/ui/app.css',pkg.main,'dist/desktop/preload.cjs','dist/desktop/site-reader.cjs'])assert.ok(extractFile(archive,path.normalize(f)).equals(fs.readFileSync(f)),f)
   fs.copyFileSync('使用说明.txt',path.join(release,'使用说明.txt'))

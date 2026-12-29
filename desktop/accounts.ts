@@ -1,4 +1,5 @@
 import {session} from 'electron'
+import {edgeState,clearEdge} from './douyin-edge.ts'
 import {clearEdges,rememberEdges} from './http.ts'
 import {accountSite,biliAccountRequest} from '../src/platform.ts'
 import type {AccountSite,AccountState} from '../src/types.ts'
@@ -48,7 +49,8 @@ async function sameOriginRead(url:string){
 }
 export async function accountState(input:AccountSite,verify=false):Promise<AccountState>{
   const site=accountSite(input)
-  if(!await marker(site))return 'guest'
+  // Preserve any working legacy login. Never transfer its cookies between engines.
+  if(!await marker(site))return site==='douyin'?edgeState():'guest'
   if(!verify||site==='douyin')return 'local'
   try{
     const r=JSON.parse(await sameOriginRead('https://api.bilibili.com/x/web-interface/nav'))
@@ -72,6 +74,7 @@ export async function signOut(input:AccountSite){
   // Also invalidate any metadata read that races with the async cookie clear.
   if(site==='bili'){biliGeneration++;clearEdges()}
   try{
+    if(site==='douyin')await clearEdge()
     await jar.clearData()
     await jar.clearAuthCache()
     await jar.cookies.flushStore()

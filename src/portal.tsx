@@ -77,7 +77,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   }
   const action=(action:SiteAction,position?:number)=>call('platformAction',{site,action,position})
   const retry=async()=>{
-    if(!canRequest())return
+    if(frame.manualWindow||separate&&frame.state==='loading'||!canRequest())return
     performing.current=true
     paint({state:'loading'})
     explain('');guide('');wait(false)
@@ -120,13 +120,23 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           await call('platformAction',{site,action:'resize',top})
           return
         }
+        // Restore the local browser choice before navigating a video on a cold start.
+        if(item&&site==='douyin'&&target==='windows'){
+          await call('accountState',{site}).catch(()=>{})
+          if(disposed)return
+        }
         await call('openPlatform',{top,video,site,page})
         if(disposed)return
         ready=true
         void install(true)
         if(hidden.current)await action('hide')
         return true
-      }catch(err){if(!disposed)explain(errorMessage(err))}
+      }catch(err){
+        if(!disposed){
+          if(separate)paint({state:'unavailable'})
+          explain(errorMessage(err))
+        }
+      }
     }
     let checking:Promise<boolean>|undefined
     let manual=false
@@ -266,6 +276,8 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     holdQr?'抖音提示访问频繁，可选验证码或密码登录，暂勿刷新':
     frame.qrLimited?'二维码请求受限，正在检查其他登录方式…':
     frame.state==='qrExpired'?(douyinLogin?'二维码已失效。若手机已确认，请稍候，暂勿重复扫码':'二维码已失效，请在官方页手动刷新'):
+    frame.manualWindow&&frame.state==='form'?'请按网页提示完成验证。若提示访问频繁，请勿刷新':
+    frame.manualWindow&&frame.state==='login'?'请点抖音窗口右上角的「登录」':
     frame.state==='form'?'请在官方页选择登录方式':
     frame.state==='scan'?(douyinLogin?'请用抖音 App 扫码并在手机上确认':'打开'+provider+' App 扫码，在手机上确认'):
     frame.state==='loading'?(slow?'官网响应较慢，请稍候，避免重复刷新':'正在打开官方登录页…'):
@@ -295,10 +307,10 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           <button className="action glass compact" data-key="site-normal" onClick={()=>regular(item,latest.current.position||position)}>知屿播放</button>
           <button className="action primary compact" data-key="site-download" disabled={job?.state==='done'} onClick={()=>download(item)}>{running?<Pause/>:<ArrowDownToLine/>}{label}</button>
         </>:<>
-          <button className="action glass compact" data-key="portal-reload" aria-disabled={confirming||holdQr||!!frame.qrLimited||seconds>0} onClick={retry}><RefreshCw/>{confirming||holdQr||frame.qrLimited?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>
+          {!frame.manualWindow&&(!separate||frame.state!=='loading')&&<button className="action glass compact" data-key="portal-reload" aria-disabled={confirming||holdQr||!!frame.qrLimited||seconds>0} onClick={retry}><RefreshCw/>{confirming||holdQr||frame.qrLimited?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>}
           {methods?.sms&&<button className="action glass compact" data-key="portal-sms" aria-label="切换到抖音验证码登录" onClick={()=>press('smsTab')}>验证码</button>}
           {methods?.password&&<button className="action glass compact" data-key="portal-password" aria-label="切换到抖音密码登录" onClick={()=>press('passwordTab')}>密码</button>}
-          {douyinLogin&&!holdQr&&frame.state==='login'&&<button className="action glass compact" data-key="portal-login" aria-disabled={seconds>0&&lastRequest.current>0} onClick={()=>press('login')}>{separate?'打开登录表单':'打开登录窗'}</button>}
+          {douyinLogin&&!holdQr&&!frame.manualWindow&&frame.state==='login'&&<button className="action glass compact" data-key="portal-login" aria-disabled={seconds>0&&lastRequest.current>0} onClick={()=>press('login')}>{separate?'打开登录表单':'打开登录窗'}</button>}
           <button className={'action compact '+(separate?'glass':'primary')} data-key="portal-done" onClick={()=>confirmLogin.current()}>{separate?'核对登录状态':douyinLogin?'已完成登录':'已扫码'}</button>
         </>}
       </div>
