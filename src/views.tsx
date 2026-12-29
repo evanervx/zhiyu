@@ -1,0 +1,337 @@
+import React, { useEffect, useRef, useState, useMemo } from 'react'
+import {Home, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
+  ListVideo, Check, Download, Pause, ArrowUpRight, BookmarkCheck, HardDrive, Usb, RefreshCw,
+  Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film} from 'lucide-react'
+import {target} from './bridge'
+import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs} from './catalog'
+import {postCount} from './uploads'
+import {rememberPicture, storedPicture} from './pictures'
+import {focusKey} from './focus'
+import type { Channel, Episode, Job, Progress, StoreInfo, Selection } from './types'
+
+export const routes=[
+  ['home','首页',Home],['explore','找片',Compass],['saved','收藏',Bookmark],['downloads','下载',ArrowDownToLine]
+] as const
+export type Page=typeof routes[number][0]|'settings'|'search'|'detail'
+export const tv=target==='tv'
+export const destination=tv?'U 盘':'本机'
+type Action=()=>void
+export const MiniBack=({back}:{back:Action})=><button data-key="go-back" className="round back" aria-label="返回" onClick={back}><ChevronLeft/></button>
+export function Header({page,go,back,pending}:{page:Page;go:(p:Page)=>void;back:Action;pending:number}){
+  const inner=page==='detail'||page==='settings'||page==='search'
+  return <header className={'topline '+(inner?'inner':'')}>
+    {inner&&<MiniBack back={back}/>}
+    <button className="brand" aria-label="知屿首页" data-key="brand" onClick={()=>go('home')}><img src="logo.svg" alt=""/><b>知屿</b></button>
+    <nav className="nav">{routes.map(([key,title,Icon])=><button key={key} data-key={'nav-'+key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><span className="navicon"><Icon/></span>{title}{key==='downloads'&&pending>0&&<i className="dot"/>}</button>)}</nav>
+    <div className="toolbar">
+      <button className="round" data-key="search" aria-label="搜索" onClick={()=>go('search')}><Search/></button>
+      <button className="round" data-key="settings" aria-label="设置" onClick={()=>go('settings')}><Settings2/></button>
+    </div>
+  </header>
+}
+export function Empty({icon='saved',text,children}:{icon?:string;text:string;children?:React.ReactNode}){
+  return <div className="empty">{icon==='saved'?<Bookmark/>:icon==='offline'?<CloudOff/>:icon==='search'?<Search/>:icon==='film'?<Film/>:<Download/>}<h3>{text}</h3>{children}</div>
+}
+function Like({on,toggle}:{on:boolean;toggle:Action}){
+  return <button className={'circle '+(on?'gold':'')} data-key="heart" aria-label={on?'取消收藏':'收藏栏目'} aria-pressed={on} onClick={toggle}>{on?<BookmarkCheck fill="currentColor"/>:<Bookmark/>}</button>
+}
+function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boolean}){
+  const info=artwork[id]
+  const original=ep&&ep.id!==info?.post?thumb(ep):art(id)
+  const [failed,fail]=useState('')
+  const [narrow,setNarrow]=useState(false)
+  const frame=useRef<HTMLDivElement>(null)
+  const [saved,setSaved]=useState<{id:string;src:string}>()
+  const local=ep&&saved?.id===ep.id?saved.src:undefined
+  const image=local&&local!==failed?local:original&&original!==failed?original:undefined
+  useEffect(()=>{
+    if(!ep||original?.startsWith('covers/')||original&&navigator.onLine&&failed!==original)return
+    let active=true
+    storedPicture(ep.id).then(src=>{if(active&&src)setSaved({id:ep.id,src})})
+    return ()=>{active=false}
+  },[ep?.id,failed,original])
+  const scaled=image&&!large&&/^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\//.test(image)?image+'@480w.webp':image
+  const src=scaled===failed?image:scaled
+  // Keep the foreground exactly the shape of the original, including after a rotation.
+  function sizeArt(){
+    const box=frame.current, pic=box?.querySelector('img')
+    if(box&&pic&&pic.naturalWidth)pic.classList.toggle('wide',pic.naturalWidth*box.clientHeight>pic.naturalHeight*box.clientWidth)
+  }
+  useEffect(()=>{
+    if(!large||!frame.current||typeof ResizeObserver==='undefined')return
+    const watcher=new ResizeObserver(sizeArt)
+    watcher.observe(frame.current)
+    return ()=>watcher.disconnect()
+  },[large,src])
+  if(!src&&large&&ep&&art(id))return <Original id={id} large/>
+  if(!src)return <div className="missing-art">{info?.avatar?<img src={info.avatar} alt=""/>:<Film/>}</div>
+  const picture=<img key={src} className="original" src={src} loading={large?'eager':'lazy'} referrerPolicy="no-referrer" alt=""
+    onLoad={e=>{
+      if(large)sizeArt()
+      else setNarrow(e.currentTarget.naturalWidth/e.currentTarget.naturalHeight<1.74)
+      if(ep?.profile&&!ep.image&&!local)void rememberPicture(ep.id,original)
+    }} onError={()=>fail(src)}/>
+  return <>
+    {(large||narrow)&&<img alt="" className="tint" src={src} loading={large?'eager':'lazy'} referrerPolicy="no-referrer"/>}
+    {large?<div className="art-frame" ref={frame}>{picture}</div>:picture}
+  </>
+}
+export function Art({id,ep}:{id:string;ep?:Episode}){
+  return <div className="backdrop"><Original key={ep?.id||id} id={id} ep={ep} large/></div>
+}
+function PlayButton({pos,play,offline}:{pos?:number;play:Action;offline?:boolean}){
+  return <button className="action primary" data-key="play" data-initial="" onClick={play}><Play className="play-tri" fill="currentColor"/>{pos?'继续观看':offline?'离线播放':'立即播放'}</button>
+}
+export interface MainProps {
+  item: Selection
+  favorite:boolean
+  toggle:Action
+  play:Action
+  progress?:Progress
+  available?:Job
+}
+export function Hero({item,progress,play,favorite,toggle,available,open,slide,index,count}:MainProps & {open:Action;slide:(n:number)=>void;index:number;count:number}){
+  const {channel:c,episode:e}=item
+  const copy=programs[c.id]?.[0]?.id===e.id?featuredCopy[c.id]:undefined
+  return <section className="hero">
+    <Art id={c.id} ep={e}/>
+    <div className="hero-body">
+      <div className="kicker"><i/>{topics[c.topics[0]]}</div>
+      <h1 className={(copy?.title||c.name).length>8?'long':''}>{copy?.title||c.name}</h1>
+      <p className="metadata">{copy&&copy.title!==c.name&&<><span>{c.name}</span><i/></>}<span>{available?.state==='done'?'已下载':progress?'看到 '+formatTime(progress.pos):e.duration||labels[c.source||c.site]}</span><i/><span>{c.age}+</span></p>
+      <p className="intro">{progress?e.title:copy?.subtitle||c.desc}</p>
+      <div className="hero-actions">
+        <PlayButton play={play} pos={progress?.pos} offline={available?.state==='done'}/>
+        <button className="action glass" data-key="view-channel" onClick={open}><ListVideo/>查看选集</button>
+        <Like on={favorite} toggle={toggle}/>
+      </div>
+    </div>
+    {count>1&&<div className="pager">
+      <div className="steps" aria-hidden="true">{Array.from({length:count},(_,i)=><i className={index===i?'on':''} key={i}/>)}</div>
+      <button className="circle" data-key="prev-slide" onClick={()=>slide(-1)} aria-label="上一部"><ChevronLeft/></button>
+      <button className="circle" data-key="next-slide" onClick={()=>slide(1)} aria-label="下一部"><ChevronRight/></button>
+    </div>}
+  </section>
+}
+
+export function Card({c,n,open,focus,selected,progress,episode,place,initial=false,offline}:{
+  c:Channel;n:number;open:Action;focus?:(c:Channel)=>void;selected?:boolean
+  progress?:Progress;episode?:Episode;place:string;initial?:boolean;offline?:boolean
+}) {
+  const resume=!!episode&&!!progress
+  const delay=useRef<number>(0)
+  useEffect(()=>()=>clearTimeout(delay.current),[])
+  return <button className={'card '+(c.pending?'blocked':'')} data-key={place+'-'+(episode?.id||c.id)}
+    data-initial={initial?'':undefined} onClick={open}
+    onFocus={()=>{if(focus&&tv)delay.current=window.setTimeout(()=>focus(c),160)}} onBlur={()=>clearTimeout(delay.current)}>
+    <div className="thumb">
+      <Original id={c.id} ep={episode}/>
+      {selected&&<span className="save-mark"><Bookmark fill="currentColor"/></span>}
+      {(c.pending||resume)&&<span className="stamp">{c.pending?'暂未接入':offline?'已下载':progress?'剩 '+formatTime(Math.max(0,progress.duration-progress.pos)):''}</span>}
+      {resume&&<div className="progress"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
+    </div>
+    <div className="byline">
+      {artwork[c.id]?.avatar&&<img loading="lazy" className="avatar" src={artwork[c.id].avatar} alt=""/>}
+      <div><b>{resume?episode.title:c.name}</b>
+        <small>{resume?c.name:c.pending?topics[c.topics[0]]:'已收录 '+n+((c.source||c.site)==='cctv'?' 集':' 条')}<em>·</em>{c.age}+</small>
+      </div>
+    </div>
+  </button>
+}
+
+export function Shelf({name,more,children,first}:{name:string;more?:Action;children:React.ReactNode;first?:boolean}){
+  const scroller=useRef<HTMLDivElement>(null)
+  const [side,setSide]=useState([false,false])
+  function sync(){const x=scroller.current;if(x)setSide([x.scrollLeft>10,x.scrollWidth-x.clientWidth-x.scrollLeft>10])}
+  function nudge(dir:number){const x=scroller.current;if(!x)return;x.scrollBy({left:dir*x.clientWidth,behavior:'smooth'})}
+  useEffect(()=>{sync();window.addEventListener('resize',sync);return ()=>window.removeEventListener('resize',sync)},[children])
+  return <section className={'shelf '+(first?'home-first':'')}>
+    <div className="line"><h2>{name}</h2>{more&&<button className="link" data-key={'more-'+name} onClick={more}>查看全部<ChevronRight/></button>}</div>
+    <div className="shelf-body">
+      {side[0]&&!tv&&<button tabIndex={-1} className="nudge left" aria-label="向左浏览" onClick={()=>nudge(-1)}><ChevronLeft/></button>}
+      <div className="rack" ref={scroller} onScroll={sync}>{children}</div>
+      {side[1]&&!tv&&<button tabIndex={-1} className="nudge right" aria-label="向右浏览" onClick={()=>nudge(1)}><ChevronRight/></button>}
+    </div>
+  </section>
+}
+export function EpisodePic({c,ep}:{c:Channel;ep:Episode}){
+  return <div className="thumb">
+    <Original id={c.id} ep={ep}/>
+    {c.owner&&ep.number&&<span className="stamp part">P{ep.number}</span>}
+    {ep.duration&&<span className="stamp">{ep.duration}</span>}
+  </div>
+}
+export const jobLabel=(job?:Job)=>!job?'下载到'+(tv?' U 盘':'本机'):({
+  queued:'等待下载',running:'下载中',paused:'继续下载',done:'已下载',missing:tv?'插回原 U 盘':'文件不可用',failed:'重试下载'
+})[job.state]
+export function StatusIcon({job}:{job?:Job}){
+  if(job?.state==='done')return <CircleCheck/>
+  if(job?.state==='running'||job?.state==='queued')return <Pause/>
+  if(job?.state==='paused'||job?.state==='failed')return <RotateCcw/>
+  return <ArrowDownToLine/>
+}
+export function Info({c,e,episodes,reference,favorite,toggle,play,download,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
+  c:Channel;e?:Episode;episodes:Episode[];reference?:number;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
+  download:(ep:Episode)=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
+  history:Record<string,Progress>;choose:Action;chosen:boolean;ageAllowed:boolean
+}){
+  const size=20
+  const [batch,change]=useState(()=>Math.max(0,Math.floor(episodes.findIndex(x=>x.id===e?.id)/size)))
+  const [expanded,expand]=useState(false)
+  const seriesList=useRef<HTMLDivElement>(null)
+  const pageList=useRef<HTMLDivElement>(null)
+  const [group,selectGroup]=useState('')
+  const [filter,setFilter]=useState('')
+  const [explain,showExplanation]=useState(false)
+  const [searching,searchIn]=useState(false)
+  const count=useMemo(()=>postCount(episodes),[episodes])
+  const groups=useMemo(()=>{
+    const counts=new Map<string,number>()
+    for(const ep of episodes)if(ep.series)counts.set(ep.series,(counts.get(ep.series)||0)+1)
+    return [...counts].filter(([,n])=>n>1)
+  },[episodes])
+  const q=filter.trim().toLowerCase()
+  const shown=useMemo(()=>{
+    const list=episodes.filter(ep=>(!group||ep.series===group)&&(!q||[ep.title,ep.series].join(' ').toLowerCase().includes(q)))
+    if(group&&c.profile)list.sort((a,b)=>(a.number||0)-(b.number||0))
+    return list
+  },[episodes,group,q,c.profile])
+  const album=group&&c.profile?shown.find(ep=>ep.number===1)||shown[0]:undefined
+  const pages=Math.ceil(shown.length/size)
+  const site=c.source||c.site
+  const total=reference||artwork[c.id]?.reference
+  function turn(page:number){
+    change(page)
+    requestAnimationFrame(()=>{
+      const button=focusKey('batch-'+page)
+      button?.scrollIntoView({block:'nearest',inline:'center'})
+    })
+  }
+  function searchToggle(){
+    searchIn(!searching)
+    setFilter('')
+    change(0)
+    selectGroup('')
+    requestAnimationFrame(()=>{
+      focusKey(searching?'channel-search':'channel-input')
+      if(tv&&!searching)window.ZhiyuAndroid?.keyboard?.()
+    })
+  }
+  useEffect(()=>{
+    for(const list of [seriesList.current,pageList.current]){
+      const item=list?.querySelector<HTMLButtonElement>('.active')
+      if(!list||!item)continue
+      const area=list.getBoundingClientRect(), rect=item.getBoundingClientRect()
+      if(rect.left<area.left||rect.right>area.right)list.scrollLeft+=rect.left-area.left+(rect.width-area.width)/2
+    }
+  },[batch,group,expanded,searching])
+  const job=e&&jobs[e.id]
+  const prog=e&&history[e.id]
+  return <div className="detail">
+    <section className="description">
+      <Art id={c.id}/>
+      <div className="hero-body">
+        <div className="kicker"><i/>{c.topics.map(k=>topics[k]).join(' · ')}</div>
+        <h1 className={c.name.length>9?'long':''}>{c.name}</h1>
+        <p className="metadata"><span>{labels[c.source||c.site]}</span><i/><span>{c.age}+</span><i/><span>{c.style}</span></p>
+        <p className="intro">{c.desc}</p>
+        {e&&ageAllowed?<><div className="now">{prog?'上次看到 '+formatTime(prog.pos):'当前选集'}<span>{e.title}</span></div>
+        <div className="hero-actions">
+          <PlayButton pos={prog?.pos} play={()=>play(e)} offline={job?.state==='done'}/>
+          <button className="action glass" data-key="detail-download" onClick={()=>download(e)}>
+            <StatusIcon job={job}/>{jobLabel(job)}
+          </button>
+          <Like on={favorite} toggle={toggle}/>
+        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||'栏目暂未接入'}</span><Like on={favorite} toggle={toggle}/></div>}
+      </div>
+    </section>
+    {e&&ageAllowed?<section className="listing">
+      <div className="line">
+        <h2>选集</h2>
+        <div className="toolbar minor">
+          <button data-key="pick" className={'link '+(chosen?'gold':'')} onClick={choose}><Star fill={chosen?'currentColor':'none'}/>{chosen?'已精选':'加入精选'}</button>
+          <button className="link" data-key="refresh" onClick={()=>refresh(album)}><RefreshCw/>{album?'更新合集':c.profile?'更新作品':'查找更新'}</button>
+          <button className="link" data-key="add" onClick={addLink}><Link2/>添加节目</button>
+        </div>
+      </div>
+      <div className="catalogue-meta">
+        <button data-key="coverage" aria-expanded={explain} onClick={()=>showExplanation(!explain)}>
+          <span>已收录 {count} {site==='cctv'?'集':c.owner?'个投稿':'条'}{episodes.length!==count&&' · '+episodes.length+' 集'}</span>
+          {total!==undefined&&site!=='cctv'&&<span>主页统计 {total}</span>}
+          <ChevronDown/>
+        </button>
+        <button className="link" data-key="channel-search" onClick={searchToggle} aria-expanded={searching}>{searching?<><X/>关闭</>:<><Search/>搜本栏</>}</button>
+      </div>
+      {explain&&<p className="explain">{site==='cctv'?'按央视公开节目单收录，按集计数。':
+        c.owner?'主页统计来自作者资料。这里只计入作者本人发布、已核对并通过筛选的投稿。多分集投稿只计一次，会员、充电专属及其他作者发布的合作稿可能不在列表中。':
+        '主页作品数可能包含图文和登录后可见的内容。点「更新作品」可在应用内补充主页作品。选中某个合集后，点「更新合集」可补充该合集的分集。'} 播放和下载以平台当次开放的权限为准。</p>}
+      {searching&&<label className="input channel-input"><Search/><input type="search" data-key="channel-input" aria-label="搜本栏" placeholder={'搜索'+c.name+'的节目或合集'} value={filter} maxLength={80}
+        onClick={()=>tv&&window.ZhiyuAndroid?.keyboard?.()} onKeyDown={event=>{if(event.key==='Enter'&&shown[0]){event.preventDefault();focusKey('episode-'+shown[0].id)?.scrollIntoView({block:'nearest'})}}}
+        onChange={event=>{setFilter(event.target.value);change(0)}}/><small>{shown.length} 集</small></label>}
+      {!searching&&!!groups.length&&<div className={'series-row'+(expanded?' expanded':'')}>
+        <div className="chips series" ref={seriesList}>{[['',episodes.length] as [string,number],...groups].map(([name,num],n)=>
+          <button key={name} data-key={'series-'+n} className={name===group?'active':''} aria-pressed={name===group} title={name||'全部节目'}
+            onClick={event=>{
+              const item=event.currentTarget
+              if(expanded)requestAnimationFrame(()=>item.scrollIntoView({block:'nearest',inline:'center'}))
+              selectGroup(name);change(0);expand(false)
+            }}><span>{name||'全部节目'}{name&&<small className="series-count">{num} 集</small>}</span></button>)}
+        </div>
+        {groups.length>1&&<button className="round" data-key="show-series" aria-label={expanded?'收起合集':'展开全部合集'} aria-expanded={expanded} onClick={()=>expand(!expanded)}><ChevronDown/></button>}
+      </div>}
+      {album&&<p className="album-status">{group} · 已收录 {shown.length} 集{album.listed&&album.listed>shown.length?' · 目录更新至第 '+album.listed+' 集':''}</p>}
+      {pages>1&&<div className="page-turn">
+        <button className="round" disabled={!batch} data-key="prior" aria-label="上一页" onClick={()=>turn(batch-1)}><ChevronLeft/></button>
+        <div className="chips" ref={pageList}>{Array.from({length:pages},(_,n)=><button key={n} data-key={'batch-'+n} className={n===batch?'active':''} aria-current={n===batch?'page':undefined} onClick={()=>turn(n)}>{n*size+1} – {Math.min(n*size+size,shown.length)}</button>)}</div>
+        <button className="round" disabled={batch>=pages-1} data-key="next" aria-label="下一页" onClick={()=>turn(batch+1)}><ChevronRight/></button>
+      </div>}
+      {!shown.length&&<Empty icon="search" text="本栏没有匹配的节目"/>}
+      <div className="episodes">
+        {shown.slice(size*batch,size*batch+size).map((ep,i)=>{
+          const j=jobs[ep.id], progress=history[ep.id]
+          return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
+            <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
+              <EpisodePic ep={ep} c={c}/>
+              <div><small>{episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{j&&' · '+jobLabel(j)}{progress&&' · '+formatTime(progress.pos)}</small><b>{ep.title}</b>
+                {progress&&<div className="progress"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
+              </div>
+            </button>
+            <button className={'round '+(j?.state==='done'?'gold':'')} aria-label={jobLabel(j)+' '+ep.title} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>
+          </div>
+        })}
+      </div>
+      {pages>1&&<div className="bottom-turn">
+        <button className="action glass compact" data-key="page-prev" disabled={!batch} onClick={()=>{turn(batch-1);document.querySelector('.page-turn')?.scrollIntoView({block:'start'})}}>上一页</button>
+        <small>{batch+1} / {pages}</small>
+        <button className="action glass compact" data-key="page-next" disabled={batch>=pages-1} onClick={()=>{turn(batch+1);document.querySelector('.page-turn')?.scrollIntoView({block:'start'})}}>下一页</button>
+      </div>}
+    </section>:<Empty icon="film" text="暂时没有可播放的节目"/>}
+  </div>
+}
+
+export function Downloads({list,items,disk,choose,activate,remove,play,go}:{
+  list:Job[];items:Record<string,Selection>;disk?:StoreInfo;choose:Action;activate:(job:Job)=>void;remove:(job:Job)=>void;play:(s:Selection)=>void;go:Action
+}){
+  const [filter,set]=useState('全部')
+  const jobs=list.filter(j=>items[j.id])
+  const rows=jobs.filter(j=>filter==='全部'||(filter==='已下载'?j.state==='done':filter==='下载中'?['running','paused','queued'].includes(j.state):['missing','failed'].includes(j.state)))
+  return <section className="page download-page"><div className="line"><h1>下载</h1></div>
+    <div className="disk">{tv?<Usb/>:<HardDrive/>}<div><strong>{tv?disk?.writable?disk.label:'暂未选择 U 盘':'本机存储'}</strong><small>{tv&&!disk?.writable?'仅将视频保存到可写的 U 盘，在线播放不受影响':disk?.free!==undefined&&disk.free>=0?'可用 '+metric(disk.free):'下载后可离线观看'}</small></div>
+      {disk?.canChoose&&<button data-key="choose" className="glass action" onClick={choose}>{disk.writable?'更换 U 盘':'选择 U 盘'}</button>}</div>
+    <div className="chips">{['全部','已下载','下载中','需处理'].map(k=><button key={k} data-key={'filter-'+k} className={filter===k?'active':''} onClick={()=>set(k)}>{k}</button>)}</div>
+    {!rows.length?<Empty icon="get" text={!jobs.length?'还没有下载节目':'这里暂时是空的'}>{!jobs.length&&<button className="action primary" onClick={go}>去找片 <ArrowUpRight/></button>}</Empty>:
+      <div className="downloads">{rows.map(j=>{
+        const {channel:c,episode:e}=items[j.id]
+        const done=j.state==='done'
+        return <div key={j.id} className="download-row">
+          <button data-key={'local-'+j.id} className="ep-main" onClick={()=>done?play(items[j.id]):activate(j)}>
+            <EpisodePic ep={e} c={c}/><div><small>{c.name} · {metric(j.bytes)}{!done&&j.total>0?' / '+metric(j.total):''}</small><b>{e.title}</b>
+            <small className={done?'gold':''}>{done?(tv?'已存入 U 盘 · 离线可看':'已下载 · 离线可看'):j.error||jobLabel(j)}</small>
+            {!done&&<div className="progress"><i style={{width:(j.total?Math.min(100,j.bytes/j.total*100):0)+'%'}}/></div>}
+          </div></button>
+          <button className="round" data-key={'action-'+j.id} aria-label={done?'离线播放':j.state==='running'||j.state==='queued'?'暂停':jobLabel(j)} onClick={()=>done?play(items[j.id]):activate(j)}>{done?<Play fill="currentColor"/>:<StatusIcon job={j}/>}</button>
+          <button className="round" data-key={'remove-'+j.id} aria-label="移除下载" onClick={()=>remove(j)}><Trash2/></button>
+        </div>
+      })}</div>}
+  </section>
+}

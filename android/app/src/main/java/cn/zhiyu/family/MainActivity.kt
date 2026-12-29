@@ -1,0 +1,228 @@
+package cn.zhiyu.family
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
+import android.webkit.*
+import android.widget.TextView
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.util.concurrent.Executors
+
+@Suppress("DEPRECATION","OVERRIDE_DEPRECATION")
+class MainActivity:Activity(){
+    private lateinit var web:WebView
+    private val io=Executors.newFixedThreadPool(4)
+    private var selecting:String?=null
+    private var official:OfficialPage?=null
+    private val origin="appassets.androidplatform.net"
+    private var ready=false
+    private val home by lazy { "https://"+origin+"/index.html" }
+    private fun runJS(script:String){
+        if(::web.isInitialized&&!isDestroyed)web.post{if(!isDestroyed)web.evaluateJavascript(script,null)}
+    }
+    private fun event(type:String,data:JSONObject=JSONObject()){
+        runJS("window.zhiyuEvent&&window.zhiyuEvent("+data.put("type",type).toString()+")")
+    }
+    private fun answer(id:String,value:Any?=null,ok:Boolean=true){
+        val data=if(value is String) JSONObject.quote(value) else value?.toString()?:"null"
+        runJS("window.zhiyuResult&&window.zhiyuResult("+JSONObject.quote(id)+","+ok+","+data+")")
+    }
+    private fun display(){
+        if(isTv()){
+            window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+    @SuppressLint("SetJavaScriptEnabled","AddJavascriptInterface")
+    override fun onCreate(savedInstanceState:Bundle?){
+        super.onCreate(savedInstanceState)
+        Transfers.init(this)
+        if(isTv())requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        display()
+        try{
+            web=WebView(this)
+        }catch(e:Exception){
+            setContentView(TextView(this).apply{text="当前设备缺少可用的 Android 系统 WebView，请更新后重试。";textSize=20f;gravity=17})
+            return
+        }
+        web.setBackgroundColor(Color.rgb(10,16,24))
+        web.settings.apply{
+            javaScriptEnabled=true
+            domStorageEnabled=true
+            allowFileAccess=false
+            allowContentAccess=false
+            mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode=WebSettings.LOAD_NO_CACHE
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically=false
+            setSupportZoom(false)
+            textZoom=100
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web,false)
+        if(BuildConfig.DEBUG)WebView.setWebContentsDebuggingEnabled(true)
+        web.webViewClient=object: WebViewClient(){
+            override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=true
+            override fun onPageFinished(v:WebView,url:String){ready=url==home}
+            override fun shouldInterceptRequest(v:WebView,req:WebResourceRequest):WebResourceResponse? {
+                val u=req.url
+                val reject=WebResourceResponse("text/plain","utf-8",403,"Forbidden",emptyMap(),ByteArrayInputStream(byteArrayOf()))
+                if(u.scheme!="https"||req.method!="GET")return reject
+                if(u.host!=origin){
+                    if(!req.isForMainFrame && listOf(".hdslb.com",".biliimg.com",".cctvpic.com",".douyinpic.com").any{u.host?.endsWith(it)==true})return null
+                    return reject
+                }
+                val file=u.path?.removePrefix("/") ?: return reject
+                if(!file.matches(Regex("((art|covers)/)?[a-zA-Z0-9_-]+\\.(js|html|css|webp|png|jpg|svg)")))return reject
+                val mime=when(file.substringAfterLast('.')){
+                    "html"->"text/html";"js"->"text/javascript";"css"->"text/css"
+                    "svg"->"image/svg+xml";"png"->"image/png";"jpg"->"image/jpeg";else->"image/webp"
+                }
+                return runCatching{WebResourceResponse(mime,if(mime.startsWith("text"))"utf-8" else null,assets.open(file))}.getOrDefault(reject)
+            }
+        }
+        web.addJavascriptInterface(Port(),"ZhiyuAndroid")
+        if(Build.VERSION.SDK_INT>=35 && !isTv()){
+            web.setOnApplyWindowInsetsListener { v,insets->
+                val b=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(b.left,b.top,b.right,b.bottom);insets
+            }
+        }
+        web.isFocusable=true;web.isFocusableInTouchMode=true
+        setContentView(web)
+        web.loadUrl(home)
+        web.requestFocus()
+    }
+    private fun picker(id:String){
+        if(!isTv() || selecting!=null){answer(id,"当前无法选择存储",false);return}
+        selecting=id
+        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            .putExtra("android.content.extra.SHOW_ADVANCED",true)
+        try{startActivityForResult(intent,12)}
+        catch(e:ActivityNotFoundException){
+            selecting=null
+            io.execute{
+                try{Storage.chooseSingleUsb(this);answer(id,Storage.info(this))}
+                catch(t:Exception){answer(id,t.messageForUser(),false)}
+            }
+        }
+        catch(e:Exception){selecting=null;answer(id,"电视未提供可用的文件选择器",false)}
+    }
+    private fun play(id:String,arg:JSONObject) {
+        val video=arg.getString("id")
+        val media=arg.optJSONObject("media")
+        requireUser(Network.validId(video),"无效的节目编号")
+        if(media!=null)Network.validate(video,media)
+        val intent=Intent(this,PlayerActivity::class.java).putExtra("id",video)
+            .putExtra("title",arg.optString("title").take(180))
+            .putExtra("poster",arg.optString("poster"))
+            .putExtra("position",(arg.optDouble("position",0.0)*1000).toLong().coerceAtLeast(0))
+            .putExtra("media",media?.toString())
+        runOnUiThread{
+            if(isFinishing||isDestroyed)return@runOnUiThread
+            try{startActivityForResult(intent,14);answer(id,JSONObject())}
+            catch(e:Exception){answer(id,"无法打开播放器",false)}
+        }
+    }
+    private inner class Port {
+        @JavascriptInterface fun target()=if(isTv())"tv" else "mobile"
+        @JavascriptInterface fun keyboard(){
+            if(!isTv())return
+            runOnUiThread{if(!isDestroyed&&web.hasFocus())getSystemService(InputMethodManager::class.java).showSoftInput(web,0)}
+        }
+        @JavascriptInterface fun invoke(id:String,method:String,args:String){
+            if(id.length>14 || args.length>1500000 || isDestroyed)return
+            io.execute{
+                try{
+                    val c=this@MainActivity
+                    val p=JSONObject(args)
+                    val result:Any?=when(method){
+                        "text","expand" -> Network.text(p.getString("url"),method=="expand")
+                        "openProfile","readProfile","closeProfile" -> {
+                            runOnUiThread{
+                                if(isDestroyed||isFinishing)return@runOnUiThread
+                                try{
+                                    val panel=official?:OfficialPage(c,web).also{official=it}
+                                    when(method){
+                                        "openProfile" -> {panel.open(p);answer(id)}
+                                        "closeProfile" -> {panel.close();answer(id)}
+                                        else -> panel.read(p.optBoolean("advance")){answer(id,it)}
+                                    }
+                                }catch(e:Exception){answer(id,e.messageForUser(),false)}
+                            }
+                            return@execute
+                        }
+                        "jobs" -> Transfers.list(c)
+                        "storage" -> Storage.info(c)
+                        "choose" -> {runOnUiThread{picker(id)};return@execute}
+                        "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
+                        "play" -> {play(id,p);return@execute}
+                        "download" -> {Transfers.add(c,p.getString("id"),p.getJSONObject("media"),p.getString("volume"));null}
+                        "pause" -> {Transfers.pause(p.getString("id"));null}
+                        "remove" -> {Transfers.remove(c,p.getString("id"));null}
+                        "exit" -> {runOnUiThread{finish()};null}
+                        "closePlayer" -> null
+                        else -> throw Notice("无法执行操作")
+                    }
+                    answer(id,result)
+                }catch(e:Exception){answer(id,e.messageForUser(),false)}
+            }
+        }
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==12){
+            val id=selecting?:return
+            selecting=null
+            io.execute{
+                try{
+                    val uri=data?.data
+                    if(resultCode!=RESULT_OK||uri==null)throw Notice("未选择 U 盘")
+                    Storage.select(this,uri,data.flags)
+                    answer(id,Storage.info(this))
+                }catch(e:Exception){answer(id,e.messageForUser(),false)}
+            }
+        }
+        if(requestCode==14){
+            data?.getStringExtra("id")?.let{v->
+                val time=data.getLongExtra("pos",0)
+                val duration=data.getLongExtra("duration",0)
+                if(duration>0&&time>0)event("progress",JSONObject().put("id",v).put("pos",time/1000.0).put("duration",duration/1000.0))
+            }
+            val err=data?.getStringExtra("error")
+            if(err!=null)event("error",JSONObject().put("message",err))else event("ended")
+        }
+    }
+    override fun dispatchKeyEvent(e:KeyEvent):Boolean{
+        if(!ready || !isTv())return super.dispatchKeyEvent(e)
+        val key=when(e.keyCode){
+            KeyEvent.KEYCODE_DPAD_LEFT->"ArrowLeft";KeyEvent.KEYCODE_DPAD_RIGHT->"ArrowRight"
+            KeyEvent.KEYCODE_DPAD_UP->"ArrowUp";KeyEvent.KEYCODE_DPAD_DOWN->"ArrowDown"
+            KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_BUTTON_A->"Select"
+            else->return super.dispatchKeyEvent(e)
+        }
+        if(e.action==KeyEvent.ACTION_DOWN&&(key!="Select"||e.repeatCount==0)){
+            runJS("window.dispatchEvent(new KeyboardEvent('keydown',{key:'"+key+"',bubbles:true,cancelable:true}))")
+        }
+        return true
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)display()}
+    override fun onBackPressed(){if(ready)event("back")else finish()}
+    override fun onResume(){super.onResume();display();if(ready)event("focus")}
+    override fun onDestroy(){
+        official?.close();io.shutdownNow()
+        if(::web.isInitialized){web.removeJavascriptInterface("ZhiyuAndroid");web.destroy()}
+        super.onDestroy()
+    }
+}

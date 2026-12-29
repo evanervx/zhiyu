@@ -1,0 +1,196 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import channels from '../src/channels.json' with {type:'json'}
+import programs from '../src/programs.json' with {type:'json'}
+import art from '../src/artwork.json' with {type:'json'}
+import {checkUrl,biliItem,biliParts,parseJson,parseVod,resolveMedia,shareItem} from '../src/media.ts'
+import {deliveryRedirect,guardMedia,metaSite} from '../desktop/http.ts'
+import {rangeOf} from '../desktop/library.ts'
+
+function selection(id){
+  return {channel:channels.find(c=>c.id===id),episode:programs[id]?.[0]}
+}
+const planet={...selection('planet'),episode:{...selection('planet').episode,cid:'111'}}, dy=selection('qiuzhi'), zi=selection('zi')
+const mp4='https://test.bilivideo.com/demo.mp4'
+const hls='https://newcntv.qcloudcdn.com/a/playlist.m3u8'
+const response=data=>JSON.stringify({code:0,data})
+const bili=(info={},play={})=>async url=>url.includes('/view?')
+  ? response({bvid:planet.episode.id,owner:{mid:planet.episode.owner},cid:111,rights:{download:1},duration:100,...info})
+  : response({format:'mp4',timelength:100000,durl:[{url:mp4,size:1000}],...play})
+const page=(obj={})=>'<script>window._ROUTER_DATA = '+JSON.stringify({loaderData:{video:{videoInfoRes:{item_list:[
+  {aweme_id:dy.episode.id,author:{nickname:dy.channel.name,sec_uid:dy.channel.profile},video:{play_addr:{url_list:['https://www.iesdouyin.com/playwm/video']},width:400,height:900},...obj}
+]}}}})+';</script>'
+
+test('catalog is unique, classified and has local artwork',()=>{
+  assert.equal(channels.length,58)
+  assert.equal(new Set(channels.map(c=>c.id)).size,58)
+  assert.deepEqual(channels.filter(c=>c.pending).map(c=>c.id).sort(),['cats','chem','colors','feizhi'])
+  assert.equal(Object.keys(programs).length,54)
+  const entries=Object.values(programs).flat()
+  assert.ok(entries.length>=10500)
+  assert.equal(new Set(Object.values(art).map(p=>p.image)).size,58)
+  assert.equal(channels.filter(c=>c.owner).length,33)
+  assert.equal(entries.some(e=>e.id==='BV1PBDrYdEuH'),false)
+  assert.equal(channels.filter(c=>c.site==='douyin'&&c.profile).length,18)
+  assert.equal(new Set(entries.map(e=>e.id)).size,entries.length)
+  for(const c of channels){
+    assert.ok([6,8,10].includes(c.age))
+    const p=art[c.id]
+    assert.match(p.image,/^covers\/[\w-]+\.(jpg|png|webp)$/)
+    assert.ok(fs.statSync('public/'+p.image).size>1000,c.id)
+    assert.equal(p.id,c.id)
+    assert.match(p.source,/^https:\/\//)
+    if(c.owner||c.profile){
+      assert.ok(fs.statSync('public/'+p.avatar).size>500,c.id)
+      assert.equal(p.post,programs[c.id][0].id)
+      assert.ok(p.source.endsWith('/'+p.post))
+      assert.ok(p.reference>0)
+    }
+    if(c.pending){assert.equal(programs[c.id],undefined);continue}
+    assert.ok(programs[c.id].length>0)
+    const site=c.source||c.site
+    for(const ep of programs[c.id]){
+      assert.ok(ep.title.trim())
+      if(site==='cctv')assert.ok(ep.link.endsWith(ep.id+'.shtml'))
+      if(site==='bili'){
+        assert.match(ep.owner,/^\d+$/)
+        assert.equal(ep.owner,c.owner)
+        assert.match(ep.cid,/^\d+$/)
+        assert.match(ep.image,/^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\/bfs\//)
+      }
+      if(site==='douyin'){
+        assert.equal(ep.profile,c.profile)
+        assert.ok(ep.image.startsWith('covers/dy-'+ep.id+'.'))
+        assert.ok(fs.statSync('public/'+ep.image).size>500)
+      }
+      guardMedia(ep.id,{site,kind:site==='cctv'?'hls':'mp4',url:site==='cctv'?hls:site==='bili'?mp4:'https://www.douyin.com/v'})
+    }
+  }
+})
+test('publication checks precede any playback or download request', async()=>{
+  for (const k of ['pay','ugc_pay','arc_pay','ugc_pay_preview','movie']){
+    await assert.rejects(resolveMedia(planet,false,bili({rights:{[k]:1}})),/会员/)
+  }
+  for(const k of ['is_upower_exclusive','is_upower_play'])await assert.rejects(resolveMedia(planet,false,bili({[k]:true})),/会员/)
+  for(const k of ['is_preview','need_vip','drm_type'])await assert.rejects(resolveMedia(planet,true,bili({},{[k]:1})),/无法/)
+  await assert.rejects(resolveMedia(planet,false,bili({owner:{mid:'999'}})),/作者/)
+  await assert.rejects(resolveMedia(planet,false,bili({},{timelength:45000})),/部分内容/)
+  await assert.rejects(resolveMedia(planet,false,bili({},{durl:[{},{}]})),/MP4/)
+  await assert.rejects(resolveMedia(planet,true,bili({rights:{download:0}})),/未开放/)
+  assert.equal((await resolveMedia(planet,false,bili({rights:{download:0}}))).url,mp4)
+  await assert.rejects(biliItem('not-a-bvid',async()=>assert.fail()),/BV/)
+  await assert.rejects(resolveMedia(selection('chem'),false,async()=>assert.fail()),Error)
+})
+test('Bilibili delivery nodes require a matching official MP4 redirect on every request',()=>{
+  const path='/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4'
+  const source='https://upos-sz-mirrorhw.bilivideo.com'+path+'?a=1'
+  for(const host of ['sd15.huatongcloud.com','txl3.nexitech.cn']){
+    const dest='https://'+host+path+'?a=2'
+    assert.ok(deliveryRedirect(source,dest,'bili'))
+    assert.throws(()=>checkUrl(dest,'bili'))
+    assert.throws(()=>guardMedia(planet.episode.id,{site:'bili',kind:'mp4',url:dest}))
+    assert.equal(deliveryRedirect(undefined,dest,'bili'),false)
+    assert.equal(deliveryRedirect(source,dest,'douyin'),false)
+    for(const a of [dest,source.replace('bilivideo.com','bilivideo.com.invalid'),source.replace('https:','http:'),source.replace('upos-', 'api-')])
+      assert.equal(deliveryRedirect(a,dest,'bili'),false)
+    for(const b of [dest.replace('https:','http:'),...['u@'+host,host+':444',host+'.invalid'].map(d=>dest.replace(host,d)),dest.replace('192.mp4','193.mp4')])
+      assert.equal(deliveryRedirect(source,b,'bili'),false)
+  }
+})
+test('Bilibili respects returned URLs, per-part duration and user quality',async()=>{
+  for(const economy of [false,true]){
+    let qn
+    const stub=bili({duration:400,pages:[{cid:111,duration:100},{cid:112,duration:300}]},{durl:[{url:'http://test.invalid/v',backup_url:[mp4]}]})
+    const media=await resolveMedia(planet,true,async url=>{qn=new URL(url).searchParams.get('qn');return stub(url)},economy)
+    assert.equal(qn,economy?'16':'80')
+    assert.equal(media.url,mp4)
+  }
+})
+test('a source change may be retried but a denial stops on the first request',async()=>{
+  let count=0
+  const media=await resolveMedia(planet,false,bili(),false,async()=>++count===1?'':mp4)
+  assert.equal(media.url,mp4)
+  assert.equal(count,2)
+  count=0
+  await assert.rejects(resolveMedia(planet,false,bili(),false,async()=>{count++;throw Error('403')}),/403/)
+  assert.equal(count,1)
+  count=0
+  const fallback=await resolveMedia(planet,false,bili(),false,async()=>{if(!count++)throw Error('来源暂不可用（503）');return mp4})
+  assert.equal(fallback.url,mp4)
+  assert.equal(count,2)
+  count=0
+  await assert.rejects(resolveMedia(planet,false,bili(),false,async()=>{count++;throw Error('节目暂时不可用（502）')}),/502/)
+  assert.equal(count,2)
+  count=0
+  await assert.rejects(resolveMedia(planet,false,bili(),false,async()=>{count++;return ''}),/地址/)
+  assert.equal(count,3)
+  await assert.rejects(resolveMedia(planet,false,bili(),false,async()=>'https://other.invalid/a.mp4'),/不受支持/)
+})
+test('Bilibili multi-part titles carry independent IDs and select the matching CID',async()=>{
+  const parts=biliParts(planet.episode,[{cid:'111',title:'序言',secs:30},{cid:'222',title:'第二讲',secs:77}])
+  assert.equal(parts[0].id,planet.episode.id)
+  assert.equal(parts[1].id,planet.episode.id+'_p222')
+  assert.equal(parts[1].duration,'1:17')
+  let playback
+  const data=bili({pages:[{cid:111,duration:30},{cid:222,duration:77}]},{timelength:77000})
+  const media=await resolveMedia({...planet,episode:parts[1]},true,async u=>{playback=new URL(u);return data(u)})
+  assert.equal(playback.searchParams.get('bvid'),planet.episode.id)
+  assert.equal(playback.searchParams.get('cid'),'222')
+  guardMedia(parts[1].id,media,true)
+  await assert.rejects(resolveMedia({...planet,episode:parts[1]},true,bili()),/分集/)
+  assert.throws(()=>biliParts(planet.episode,[{cid:'../1'}]))
+})
+test('Douyin parses public share data only and respects restrictions',async()=>{
+  const m=await resolveMedia(dy,true,async()=>page())
+  assert.ok(m.portrait)
+  assert.match(m.url,/playwm/)
+  assert.throws(()=>shareItem(page(),'12345678'),/失效/)
+  assert.throws(()=>shareItem('<script>alert(1)</script>',dy.episode.id),/暂不可用/)
+  await assert.rejects(resolveMedia(dy,false,async()=>page({author:{nickname:'别人'}})),/作者/)
+  for(const extra of [{status:{is_private:true}},{is_preview:true},{is_paid:true},{mix_info:{is_paid:true}}])await assert.rejects(resolveMedia(dy,false,async()=>page(extra)),/会员/)
+  for(const extra of [{prevent_download:true},{video_control:{allow_download:false}},{status:{allow_download:false}},{allow_download:false}]){
+    await assert.rejects(resolveMedia(dy,true,async()=>page(extra)),/未开放/)
+    assert.equal((await resolveMedia(dy,false,async()=>page(extra))).site,'douyin')
+  }
+})
+test('CCTV only accepts complete public VOD with unencrypted segments',async()=>{
+  const master='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\nsmall.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1500\nbig.m3u8'
+  const full='#EXTM3U\n#EXTINF:4.5,\n0.ts\n#EXTINF:5.2,\n1.ts\n#EXT-X-ENDLIST'
+  const reader=(extra={})=>async url=>{
+    if(url.includes('tv.cctv.com/'))return 'var guid="'+'a'.repeat(32)+'";'
+    if(url.includes('/api/'))return JSON.stringify({ack:'yes',play:1,public:1,is_protected:0,is_preview:0,is_invalid_copyright:0,hls_url:hls,...extra})
+    if(url===hls)return master
+    assert.equal(url,new URL('big.m3u8',hls).href)
+    return full
+  }
+  const m=await resolveMedia(zi,true,reader())
+  assert.equal(m.segments.length,2)
+  assert.equal(m.segments[1].url,new URL('1.ts',hls).href)
+  assert.equal(m.segments[1].time,5.2)
+  assert.equal((await resolveMedia(zi,false,reader())).url,hls)
+  for(const k of ['is_protected','is_preview','is_invalid_copyright'])await assert.rejects(resolveMedia(zi,false,reader({[k]:1})),/会员/)
+  await assert.rejects(resolveMedia(zi,true,reader({allow_download:false})),/未开放/)
+  for(const input of [full.replace('#EXT-X-ENDLIST',''),full.replace('0.ts','https://else.invalid/0.ts'),full.replace('0.ts','0.mp4'),full+'\n#EXT-X-KEY:METHOD=AES-128',full+'\n#EXT-X-BYTERANGE:40@0','<html>']){
+    assert.throws(()=>parseVod(input,hls))
+  }
+})
+test('link inputs, origins and media type must match on the native boundary',()=>{
+  for(const u of ['http://test.bilivideo.com/test','https://test.bilivideo.com.example.org/','https://badbilivideo.com/','https://127.0.0.1/a','https://example.org@www.bilibili.com/','https://www.bilibili.com:6000/foo','file:///a'])assert.throws(()=>checkUrl(u,'bili'))
+  assert.equal(metaSite('https://b23.tv/abc123',true),'bili')
+  assert.equal(metaSite('https://v.douyin.com/a12_3-/',true),'douyin')
+  assert.throws(()=>metaSite('https://b23.tv/abc123'))
+  assert.throws(()=>metaSite('https://api.bilibili.com/foo'))
+  assert.throws(()=>metaSite('https://else.invalid/foo.m3u8'))
+  assert.throws(()=>guardMedia(planet.episode.id,{site:'douyin',kind:'mp4',url:mp4}))
+  assert.throws(()=>guardMedia(zi.episode.id,{site:'cctv',kind:'hls',url:hls,segments:[{time:12,url:mp4}]},true))
+  assert.throws(()=>parseJson('not-json'),/平台/)
+})
+test('seeking honors bounded, open-ended and suffix byte ranges',()=>{
+  assert.deepEqual(rangeOf(null,100),{start:0,end:99})
+  assert.deepEqual(rangeOf('bytes=3-15',100),{start:3,end:15})
+  assert.deepEqual(rangeOf('bytes=91-',100),{start:91,end:99})
+  assert.deepEqual(rangeOf('bytes=-10',100),{start:90,end:99})
+  assert.deepEqual(rangeOf('bytes=2-150',100),{start:2,end:99})
+  for(const v of ['bytes=9-7','bytes=-','bytes=100-','bytes=1-2,6-7','bad'])assert.equal(rangeOf(v,100),null)
+})

@@ -1,0 +1,168 @@
+@media(max-width:1100px) {
+  :root{--gap:1.7vw;--nav:72px;--pad:4.6vw}
+  .hero-body{width:64%}
+  .hero-body h1{font-size:3.45rem}
+  .hero-body h1.long,.description .hero-body h1{font-size:2.92rem}
+  .topic-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:900px){
+  :root{--cols:3;--ep:1}
+  .rack{grid-auto-columns:calc((100% - 2 * var(--gap))/3)}
+  .topline{background:linear-gradient(180deg,#05091166,transparent)}
+  .hero-body{width:70%}
+  .description .hero-body{width:95%}
+  .hero-body h1.long{font-size:2.7rem}
+  .toolbar{gap:.45rem}
+  .intro{line-height:1.6}
+  .pager{bottom:2.7rem}
+  .steps{margin-right:.2rem}
+  .grid{row-gap:1.2rem}
+}
+@media(min-width:701px) and (max-width:1400px){
+  html[data-device=mobile]{--side:78px;--pad:3.5vw;--nav:70px}
+  html[data-device=mobile] .topline{left:var(--side)}
+  html[data-device=mobile] .nav{position:fixed;z-index:9;inset:0 auto 0 0;width:var(--side);background:#0f1824fa;margin:0;flex-direction:column;justify-content:center;gap:2rem;border-right:1px solid #ffffff10}
+  html[data-device=mobile] .nav button{flex-direction:column;gap:.36rem;width:4.5rem;height:3.8rem;font-size:.9rem}
+  html[data-device=mobile] .nav button[aria-current]:after{display:none}
+  html[data-device=mobile] .navicon{display:flex;font-size:1.2rem}
+  html[data-device=mobile] .pager .circle{display:none}
+  html[data-device=mobile] .hero{height:clamp(420px,42vw,610px)}
+  html[data-device=mobile] .chips button,html[data-device=mobile] .round{min-height:48px;min-width:48px}
+  html[data-device=mobile] .hero-body{width:76%}
+  html[data-device=mobile] .steps{display:none}
+  html[data-device=mobile] .pager .circle{display:flex;min-width:44px;height:44px}
+  html[data-device=mobile] .setting{align-items:flex-start;flex-direction:column}
+  html[data-device=mobile] .setting button{margin:0}
+  html[data-device=mobile] .minor{gap:.9rem}
+}
+@media(max-width:700px){
+  :root:not([data-device=tv]){--nav:66px;--hero:clamp(392px,107vw,510px);--cols:2;--gap:3.35vw;--pad:5vw;--radius:12px;font-size:15px}
+  :root:not([data-device=tv]) main{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  :root:not([data-device=tv]) .brand img{width:2.1rem}
+  :root:not([data-device=tv]) .brand b{font-size:1.4rem}
+  :root:not([data-device=tv]) .brand{gap:.4rem}
+  :root:not([data-device=tv]) .topline.inner .back{margin-right:.6rem}
+  :root:not([data-device=tv]) .topline .round{min-width:42px;min-height:42px}
+  :root:not([data-device=tv]) .toolbar{gap:.25rem}
+  :root:not([data-device=tv]) .topline .toolbar{margin-right:-.22rem}
+  :root:not([data-device=tv]) .nav{position:fixed;z-index:11;bottom:0;left:0;right:0;justify-content:space-evenly;background:#101823f9;backdrop-filter:blur(20px);border-top:1px solid #ffffff0f;gap:0;margin:0;padding:.38rem 0 calc(.3rem + env(safe-area-inset-bottom))}
+  :root:not([data-device=tv]) .nav button{flex-direction:column;gap:.23rem;font-size:.79rem;width:23%;height:3.56rem;font-weight:500;color:#aab6c6}
+  :root:not([data-device=tv]) .nav button[aria-current]:after{display:none}
+  :root:not([data-device=tv]) .navicon{display:flex;font-size:1.11rem}
+  :root:not([data-device=tv]) .nav .dot{right:25%}
+  :root:not([data-device=tv]) .hero,:root:not([data-device=tv]) .description{align-items:flex-end;padding-bottom:1.95rem}
+  :root:not([data-device=tv]) .description{padding-top:calc(var(--nav) + 34px);min-height:408px}
+  :root:not([data-device=tv]) .backdrop{bottom:0}
+  :root:not([data-device=tv]) .backdrop img{object-position:61% top}
+  :root:not([data-device=tv]) .backdrop .art-planet{object-position:68% top}
+  :root:not([data-device=tv]) .backdrop:after{background:linear-gradient(0deg,#0a1018 0%,#0a1018e6 24%,#0a101840 72%,#0a101820 85%),linear-gradient(90deg,#090f1a66,transparent 92%)}
+  :root:not([data-device=tv]) .hero-body,:root:not([data-device=tv]) .description .hero-body{width:100%}
+  :root:not([data-device=tv]) .kicker{font-size:.8rem}
+  :root:not([data-device=tv]) .kicker i{width:1.35rem}
+  :root:not([data-device=tv]) .hero-body h1,:root:not([data-device=tv]) .description .hero-body h1{font-size:clamp(30px,8.85vw,46px);margin:.54rem 0 .88rem}
+  :root:not([data-device=tv]) .hero-body h1.long,:root:not([data-device=tv]) .description .hero-body h1.long{font-size:clamp(25px,7.25vw,40px)}
+  :root:not([data-device=tv]) .intro{font-size:.92rem;line-height:1.7;margin:.71rem 0 1.3rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  :root:not([data-device=tv]) .metadata{font-size:.85rem;gap:.6rem}
+  :root:not([data-device=tv]) .metadata span:last-child{font-size:.74rem}
+  :root:not([data-device=tv]) .hero-actions{gap:.6rem}
+  :root:not([data-device=tv]) .hero-actions .action{flex:1}
+  :root:not([data-device=tv]) .action{padding:0 .92rem;font-size:.94rem}
+  :root:not([data-device=tv]) .action,:root:not([data-device=tv]) .circle{height:46px;min-width:46px}
+  :root:not([data-device=tv]) .pager{right:var(--pad);bottom:auto;top:calc(var(--nav) + 2rem);gap:.36rem}
+  :root:not([data-device=tv]) .pager .circle{height:36px;width:36px}
+  :root:not([data-device=tv]) .steps{display:none}
+  :root:not([data-device=tv]) .shelf+.shelf{margin-top:1.75rem}
+  :root:not([data-device=tv]) .line{margin:0 0 .88rem;gap:.48rem}
+  :root:not([data-device=tv]) .line h2{font-size:1.24rem;white-space:nowrap}
+  :root:not([data-device=tv]) .line h2 small{font-size:.78rem;margin-left:.14rem}
+  :root:not([data-device=tv]) .link{font-size:.86rem}
+  :root:not([data-device=tv]) .rack{grid-auto-columns:calc((100% - var(--gap))/2.07)}
+  :root:not([data-device=tv]) .grid{row-gap:1.25rem}
+  :root:not([data-device=tv]) .nudge{display:none}
+  :root:not([data-device=tv]) .card b{font-size:1rem;margin-top:.56rem}
+  :root:not([data-device=tv]) .card small{font-size:.78rem}
+  :root:not([data-device=tv]) .stamp,:root:not([data-device=tv]) .save-mark{font-size:.72rem;bottom:.42rem;right:.46rem;padding:.29rem .38rem;gap:.24rem}
+  :root:not([data-device=tv]) .save-mark{top:.42rem;bottom:auto;right:auto;left:.4rem}
+  :root:not([data-device=tv]) .topic-grid{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:var(--gap)}
+  :root:not([data-device=tv]) .topic-grid button{height:5.5rem}
+  :root:not([data-device=tv]) .description .intro{margin-bottom:.85rem}
+  :root:not([data-device=tv]) .now{margin-bottom:1rem;font-size:.85rem}
+  :root:not([data-device=tv]) .minor{gap:.9rem}
+  :root:not([data-device=tv]) .minor button{font-size:.82rem;gap:.18rem;min-height:40px}
+  :root:not([data-device=tv]) .minor button svg{display:none}
+  :root:not([data-device=tv]) .listing .line{margin-bottom:.65rem}
+  :root:not([data-device=tv]) .ep,:root:not([data-device=tv]) .download-row{gap:.4rem}
+  :root:not([data-device=tv]) .ep-main{gap:.72rem}
+  :root:not([data-device=tv]) .ep-main b,:root:not([data-device=tv]) .download-row .ep-main b{font-size:.9rem}
+  :root:not([data-device=tv]) .ep-main small{font-size:.73rem}
+  :root:not([data-device=tv]) .ep-main .thumb{width:32%}
+  :root:not([data-device=tv]) .ep .round,:root:not([data-device=tv]) .download-row .round{width:2.45rem}
+  :root:not([data-device=tv]) .download-row .ep-main .thumb{width:29%}
+  :root:not([data-device=tv]) .download-row .stamp{display:none}
+  :root:not([data-device=tv]) .download-row{padding:.9rem .6rem .9rem 1rem}
+  :root:not([data-device=tv]) .disk,:root:not([data-device=tv]) .setting{padding:1.05rem}
+  :root:not([data-device=tv]) .disk>svg{width:1.65rem}
+  :root:not([data-device=tv]) .setting{align-items:flex-start;flex-direction:column}
+  :root:not([data-device=tv]) .setting button{margin-left:0}
+  :root:not([data-device=tv]) .settings .chips{max-width:100%;margin:-.3rem}
+  :root:not([data-device=tv]) .disk small,:root:not([data-device=tv]) .setting small{line-height:1.6}
+  :root:not([data-device=tv]) .page{padding-top:calc(var(--nav) + 1rem)}
+  :root:not([data-device=tv]) .page h1{font-size:1.7rem}
+  :root:not([data-device=tv]) .page h1 small{font-size:.82rem;margin-left:.15rem;white-space:nowrap}
+  :root:not([data-device=tv]) .page .line{margin:0 0 1.1rem}
+  :root:not([data-device=tv]) .chips{gap:.62rem;margin-bottom:.9rem}
+  :root:not([data-device=tv]) .chips button{padding:.6rem .9rem;font-size:.92rem}
+  :root:not([data-device=tv]) .chips.ages button{padding:.38rem .63rem}
+  :root:not([data-device=tv]) .action.compact{height:2.5rem;font-size:.83rem}
+  :root:not([data-device=tv]) .dialog{padding:1.5rem}
+  :root:not([data-device=tv]) .dialog p{font-size:.93rem}
+  :root:not([data-device=tv]) .toast{bottom:calc(6.3rem + env(safe-area-inset-bottom))}
+}
+@media(max-width:370px){
+  :root:not([data-device=tv]){font-size:14px}
+  :root:not([data-device=tv]) .hero-actions{gap:.42rem}
+  :root:not([data-device=tv]) .hero-actions .action{padding:0 .5rem}
+  :root:not([data-device=tv]) .minor{gap:.56rem}
+  :root:not([data-device=tv]) .minor .link{font-size:.75rem}
+}
+html[data-device=tv]{--pad:5.1vw;--gap:1.55vw;--nav:8.1vw;--hero:32vw;--cols:4;--ep:2;--radius:1vw;font-size:1.49vw}
+[data-device=tv] .topline{padding-top:1.35vw}
+[data-device=tv] .brand img{width:2.3rem}
+[data-device=tv] .brand b{font-size:1.5rem}
+[data-device=tv] .hero-body{width:65%}
+[data-device=tv] .hero-body h1{font-size:3.16rem;margin:.45rem 0 .69rem}
+[data-device=tv] .hero-body h1.long{font-size:2.55rem}
+[data-device=tv] .intro{line-height:1.58;font-size:.95rem;margin:.6rem 0 1.03rem;width:32rem;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+[data-device=tv] .hero{padding-bottom:1rem}
+[data-device=tv] .pager{bottom:2rem}
+[data-device=tv] .description{min-height:34vw;padding-bottom:2rem}
+[data-device=tv] .description .now{margin-bottom:.86rem}
+[data-device=tv] .hero-actions{gap:1.12rem}
+[data-device=tv] .circle,[data-device=tv] .action{height:2.8rem;min-width:2.8rem}
+[data-device=tv] .pager .circle{min-width:2.15rem;width:2.15rem;height:2.15rem}
+[data-device=tv] .line{margin-bottom:.85rem}
+[data-device=tv] h2{font-size:1.34rem}
+[data-device=tv] .card b{font-size:1.07rem;margin-top:.5rem}
+[data-device=tv] .nudge{display:none}
+[data-device=tv] .topline .round,[data-device=tv] .circle,[data-device=tv] .glass,[data-device=tv] .stamp,[data-device=tv] .veil{backdrop-filter:none}
+[data-device=tv] .rack{grid-auto-columns:calc((100% - 3 * var(--gap))/4)}
+[data-device=tv] .topic-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+[data-device=tv] .nav{gap:2.7vw}
+[data-device=tv] button{scroll-margin:4.2vw}
+[data-device=tv] .now{font-size:.88rem}
+[data-device=tv] .minor{gap:1.55rem}
+[data-device=tv] .chips button{padding:.4rem .89rem}
+[data-device=tv] .settings{width:89%}
+[data-device=tv] .setting{padding:1.05rem 1.35rem}
+[data-device=tv] .screen{z-index:80}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{transition:none!important;animation-duration:.001s!important}
+  .busy i{animation-duration:1.1s!important}
+}
+@supports not (inset:0){
+  .backdrop,.thumb:after,.backdrop:after,.thumb img,.backdrop img,.veil,.screen,.screen video{left:0;top:0;right:0;bottom:0}
+  .backdrop{bottom:-10%}
+  .hero-actions button+button,.chips button+button,.nav button+button,.link+button,.toolbar button+button{margin-left:.78em}
+  .action svg,.brand img,.stamp svg{margin-right:.42em}
+  .metadata i{margin:0 .65em}
+}

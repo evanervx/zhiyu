@@ -1,0 +1,202 @@
+package cn.zhiyu.family
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Debug APK only. Uses generated video, no access to an author's CDN. Real SAF writes are
+ * tested separately on a user-selected temporary directory in the mobile emulator.
+ */
+class OfflineInstrumentation:Instrumentation(){
+    private var treeCheck=false
+    private val report=StringBuilder()
+    private val provider="com.android.externalstorage.documents"
+    private val docId="primary:Movies/ZhiyuQA"
+    override fun onCreate(args:Bundle?){
+        super.onCreate(args)
+        treeCheck=args?.getString("tree")=="yes"
+        start()
+    }
+    private fun pass(test:String){
+        report.append("PASS ").append(test).append('\n')
+        sendStatus(0,Bundle().apply{putString("case",test)})
+    }
+    override fun onStart(){
+        try{
+            val app=targetContext
+            check(android.os.Build.MODEL.contains("sdk",true)||android.os.Build.HARDWARE=="ranchu")
+            val path="/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4"
+            val source=("https://upos-sz-mirrorhw.bilivideo.com"+path+"?a=1").toHttpUrl()
+            for(host in listOf("sd15.huatongcloud.com","txl3.nexitech.cn")){
+                val target=("https://"+host+path+"?b=2").toHttpUrl()
+                check(Network.deliveryRedirect(source,target,"bili"))
+                check(!Network.deliveryRedirect(null,target,"bili"))
+                check(!Network.deliveryRedirect(source,target,"douyin"))
+                check(!Network.deliveryRedirect(source,target.newBuilder().port(444).build(),"bili"))
+                check(!Network.deliveryRedirect(source,target.newBuilder().encodedPath("/video.mp4").build(),"bili"))
+                check(runCatching{Network.check(target,"bili")}.isFailure)
+            }
+            pass("Bilibili same-file redirect restriction")
+            Transfers.init(app)
+            if(app.isTv()){
+                check(!Storage.info(app).getBoolean("writable"))
+                val uri=DocumentsContract.buildTreeDocumentUri(provider,docId)
+                val primary=runCatching{Storage.select(app,uri,3)}.exceptionOrNull()
+                check(primary is Notice && primary.message?.contains("U 盘")==true)
+                pass("TV rejects primary storage before writing")
+                val denied=runCatching{Transfers.add(app,bvid,mp4(),"local")}.exceptionOrNull()
+                check(denied is Notice)
+                check(!File(app.filesDir,"media").exists())
+                pass("TV refuses local transfer when no USB is mounted")
+            }else if(treeCheck){
+                testTree(app)
+            }else{
+                val parent=File(app.cacheDir,"media-qa-"+UUID.randomUUID())
+                check(parent.mkdir())
+                try{
+                    runFiles(Destination(app,"test","local",parent.usableSpace,folder=parent))
+                }finally{
+                    check(parent.list().isNullOrEmpty()&&parent.delete())
+                }
+            }
+            finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n"+report.toString()+"PASS suite\n")})
+        }catch(e:Throwable){
+            finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream","\n"+report.toString()+"FAILED "+e.stackTraceToString().take(2000))})
+        }
+    }
+    private fun testTree(ctx:Context){
+        val start=Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val appActivity=startActivitySync(start)
+        try{
+            val uri=DocumentsContract.buildTreeDocumentUri(provider,docId)
+            val tree=checkNotNull(DocumentFile.fromTreeUri(ctx,uri))
+            val picker=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                .putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri(provider,docId))
+            runOnMainSync{appActivity.startActivityForResult(picker,991)}
+            val deadline=SystemClock.elapsedRealtime()+240_000
+            while(!tree.canWrite()&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(400)
+            check(tree.canRead()&&tree.canWrite()&&tree.isDirectory&&tree.name=="ZhiyuQA"){"Test directory was not selected"}
+            pass("SAF temporary directory permission")
+            runFiles(Destination(ctx,"test-doc","SAF",-1L,tree=tree))
+        }finally{runOnMainSync{appActivity.finish()}}
+    }
+    private val bvid="BV1234567890"
+    private val videoId="VIDEtest0000000"
+    private fun mp4()=JSONObject().put("url","https://test.bilivideo.com/sample.mp4").put("site","bili").put("kind","mp4")
+    private fun hls():JSONObject {
+        val base="https://newcntv.qcloudcdn.com/"
+        val list=JSONArray()
+        val lines=context.assets.open("demo.m3u8").bufferedReader().readLines()
+        for((i,line)in lines.withIndex())if(line.endsWith(".ts")){
+            val time=lines[i-1].substringAfter(":").substringBefore(",").toDouble()
+            list.put(JSONObject().put("url",base+line).put("time",time))
+        }
+        return JSONObject().put("url",base+"demo.m3u8").put("site","cctv").put("kind","hls").put("segments",list)
+    }
+    private fun runFiles(dest:Destination){
+        dest.verifyWritable()
+        pass(dest.label+" storage probe read / seek / rename / cleanup")
+        for(m in listOf(mp4(),hls())){
+            val mp4=m.getString("kind")=="mp4"
+            val id=if(mp4)bvid else videoId
+            Network.validate(id,m,true)
+            val job=Entry(JSONObject().put("id",id).put("kind",m.getString("kind")).put("volume",dest.key))
+            val file=dest.create()
+            var saved:DocumentFile?=null
+            try{
+                val reader:MediaReader={u,_,offset,_->
+                    val name=u.substringAfterLast('/')
+                    check(name=="sample.mp4"||Regex("demo[0-9]+\\.ts").matches(name))
+                    val body=context.assets.open(name).use{it.readBytes()}
+                    val slice=body.copyOfRange(offset.toInt(),body.size)
+                    Response.Builder().request(Request.Builder().url(u).build()).protocol(Protocol.HTTP_1_1)
+                        .code(if(offset==0L)200 else 206).message("ok")
+                        .header("Content-Range","bytes "+offset+"-"+(body.size-1)+"/"+body.size)
+                        .header("ETag","qa-data").body(slice.toResponseBody()).build()
+                }
+                var paused=false
+                try {
+                    Transfers.copy(job,m,dest,file,{_,_->job.stopping=true},reader)
+                }catch(e:java.io.IOException){paused=job.stopping}
+                check(paused&&job.bytes>0&&job.bytes<job.total)
+                check(file.length()==job.bytes)
+                val resume=Entry(job.snapshot(true))
+                var first=true
+                Transfers.copy(resume,m,dest,file,{_,_->}){addr,site,offset,call->
+                    if(first){
+                        if(mp4)check(offset==job.bytes)else check(addr.endsWith("demo1.ts"))
+                        first=false
+                    }
+                    reader(addr,site,offset,call)
+                }
+                check(!first&&resume.total>0&&resume.bytes==resume.total&&resume.bytes==file.length())
+                val newName=dest.ready(file,mp4)
+                saved=checkNotNull(dest.existing(newName))
+                check(saved.length()==resume.bytes)
+                pass(dest.label+" "+m.getString("kind")+" pause / resume / finalize "+resume.bytes)
+                decode(Transfers.playbackSource(resume,saved))
+                pass(dest.label+" "+m.getString("kind")+" decode / seek offline")
+                if(mp4){
+                    decode(Transfers.playbackSource(resume,saved),software=true)
+                    pass(dest.label+" software video decode / seek offline")
+                }
+            }finally{check((saved?:file).delete())}
+        }
+    }
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun decode(src:LocalVideo,software:Boolean=false){
+        val ready=CountDownLatch(1)
+        var issue:PlaybackException?=null
+        lateinit var engine:ExoPlayer
+        runOnMainSync{
+            val factory=playbackRenderers(targetContext,if(software)"test.failed.decoder" else null)
+            engine=ExoPlayer.Builder(targetContext,factory).build()
+            engine.volume=0f
+            engine.addListener(object:Player.Listener{
+                override fun onPlayerError(error:PlaybackException){issue=error;ready.countDown()}
+                override fun onPlaybackStateChanged(state:Int){if(state==Player.STATE_READY)ready.countDown()}
+            })
+            val type=if(src.hls)MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4
+            engine.setMediaItem(MediaItem.Builder().setUri(src.uri).setMimeType(type).build())
+            engine.prepare()
+        }
+        try{
+            check(ready.await(45,TimeUnit.SECONDS)){"media timeout"}
+            issue?.let{throw it}
+            var duration=0L
+            runOnMainSync{duration=engine.duration;engine.seekTo(10_000);engine.play()}
+            check(duration in 16_000L..18_000L){"unexpected duration "+duration}
+            val timeout=SystemClock.elapsedRealtime()+35_000L
+            var position=0L
+            while(position<10_300L&&SystemClock.elapsedRealtime()<timeout){
+                SystemClock.sleep(250)
+                runOnMainSync{position=engine.currentPosition}
+                issue?.let{throw it}
+            }
+            check(position>=10_300L){"seek failed"}
+        }finally{runOnMainSync{engine.release()}}
+    }
+}

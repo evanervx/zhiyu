@@ -1,0 +1,16 @@
+.tools/
+node_modules/
+dist/
+release/
+*.log
+.tmp/
+android/.gradle/
+android/.kotlin/
+.signing/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+.env
+.DS_Store

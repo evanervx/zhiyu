@@ -1,0 +1,532 @@
+{
+  "historylab": {
+    "id": "historylab",
+    "source": "https://www.bilibili.com/video/BV1Z5411p7Ct",
+    "post": "BV1Z5411p7Ct",
+    "reference": 125,
+    "label": "历史调研室",
+    "avatar": "covers/avatar-historylab.webp",
+    "image": "covers/poster-historylab.jpg",
+    "listing": 125
+  },
+  "langhua": {
+    "id": "langhua",
+    "source": "https://www.bilibili.com/video/BV1ZpkfzDEwo",
+    "post": "BV1ZpkfzDEwo",
+    "reference": 150,
+    "label": "浪花姜",
+    "avatar": "covers/avatar-langhua.webp",
+    "image": "covers/poster-langhua.jpg",
+    "listing": 146
+  },
+  "yong": {
+    "id": "yong",
+    "source": "https://www.bilibili.com/video/BV1WnUSzXE8G",
+    "post": "BV1WnUSzXE8G",
+    "reference": 82,
+    "label": "勇敢De永",
+    "avatar": "covers/avatar-yong.webp",
+    "image": "covers/poster-yong.jpg",
+    "listing": 81
+  },
+  "albert": {
+    "id": "albert",
+    "source": "https://www.bilibili.com/video/BV1X6UizhE2r",
+    "post": "BV1X6UizhE2r",
+    "reference": 390,
+    "label": "小王Albert",
+    "avatar": "covers/avatar-albert.webp",
+    "image": "covers/poster-albert.jpg",
+    "listing": 370
+  },
+  "doudou": {
+    "id": "doudou",
+    "image": "covers/dy-7133123788073454862.webp",
+    "post": "7133123788073454862",
+    "avatar": "covers/face-doudou.jpg",
+    "label": "奔放的小豆豆",
+    "source": "https://www.douyin.com/video/7133123788073454862",
+    "reference": 680
+  },
+  "thought": {
+    "id": "thought",
+    "source": "https://www.bilibili.com/video/BV1619PB2ERi",
+    "post": "BV1619PB2ERi",
+    "reference": 229,
+    "label": "思维实验室",
+    "avatar": "covers/avatar-thought.webp",
+    "image": "covers/poster-thought.jpg",
+    "listing": 228
+  },
+  "wizard": {
+    "id": "wizard",
+    "source": "https://www.bilibili.com/video/BV14H1YzTEU9",
+    "post": "BV14H1YzTEU9",
+    "reference": 556,
+    "label": "稚嫩的魔法师",
+    "avatar": "covers/avatar-wizard.webp",
+    "image": "covers/poster-wizard.jpg",
+    "listing": 540
+  },
+  "map": {
+    "id": "map",
+    "source": "https://www.bilibili.com/video/BV1wP4y1p7Vp",
+    "post": "BV1wP4y1p7Vp",
+    "reference": 675,
+    "label": "史图馆",
+    "avatar": "covers/avatar-map.webp",
+    "image": "covers/poster-map.jpg",
+    "listing": 405
+  },
+  "anzhou": {
+    "id": "anzhou",
+    "source": "https://www.bilibili.com/video/BV1w3411v7jd",
+    "post": "BV1w3411v7jd",
+    "reference": 325,
+    "label": "安州牧",
+    "avatar": "covers/avatar-anzhou.webp",
+    "image": "covers/original-anzhou.jpg",
+    "listing": 325
+  },
+  "cats": {
+    "id": "cats",
+    "source": "https://www.bilibili.com/bangumi/media/md129152",
+    "image": "covers/poster-cats.jpg"
+  },
+  "historytalk": {
+    "id": "historytalk",
+    "source": "https://www.bilibili.com/video/BV1oRU5zrEKu",
+    "post": "BV1oRU5zrEKu",
+    "reference": 209,
+    "label": "唠点历史",
+    "avatar": "covers/avatar-historytalk.webp",
+    "image": "covers/poster-historytalk.jpg",
+    "listing": 148
+  },
+  "brother": {
+    "id": "brother",
+    "image": "covers/dy-7532731746203274536.webp",
+    "post": "7532731746203274536",
+    "avatar": "covers/face-brother.jpg",
+    "label": "混子哥边画边讲",
+    "source": "https://www.douyin.com/video/7532731746203274536",
+    "reference": 106
+  },
+  "littleq": {
+    "id": "littleq",
+    "source": "https://www.bilibili.com/video/BV19QUkz7EQp",
+    "post": "BV19QUkz7EQp",
+    "reference": 470,
+    "label": "小Q不是导盲犬",
+    "avatar": "covers/avatar-littleq.webp",
+    "image": "covers/poster-littleq.jpg",
+    "listing": 469
+  },
+  "john": {
+    "id": "john",
+    "source": "https://www.bilibili.com/video/BV1cT411573g",
+    "post": "BV1cT411573g",
+    "reference": 273,
+    "label": "小约翰可汗",
+    "avatar": "covers/avatar-john.webp",
+    "image": "covers/poster-john.jpg",
+    "listing": 273
+  },
+  "dad": {
+    "id": "dad",
+    "image": "covers/dy-7482242797211290895.webp",
+    "post": "7482242797211290895",
+    "avatar": "covers/face-dad.jpg",
+    "label": "奶爸财经",
+    "source": "https://www.douyin.com/video/7482242797211290895",
+    "reference": 134
+  },
+  "liang": {
+    "id": "liang",
+    "source": "https://www.bilibili.com/video/BV1sF1rzWERJ",
+    "post": "BV1sF1rzWERJ",
+    "reference": 471,
+    "label": "无穷小亮的科普日常",
+    "avatar": "covers/avatar-liang.webp",
+    "image": "covers/poster-liang.jpg",
+    "listing": 471
+  },
+  "travel": {
+    "id": "travel",
+    "image": "covers/dy-7142081183000644894.webp",
+    "post": "7142081183000644894",
+    "avatar": "covers/face-travel.jpg",
+    "label": "科学旅行号",
+    "source": "https://www.douyin.com/video/7142081183000644894",
+    "reference": 808
+  },
+  "plants": {
+    "id": "plants",
+    "image": "covers/dy-7011872045474532620.webp",
+    "post": "7011872045474532620",
+    "label": "一方见地(璐璟)",
+    "source": "https://www.douyin.com/video/7011872045474532620",
+    "reference": 633,
+    "avatar": "covers/face-plants.jpg"
+  },
+  "ansen": {
+    "id": "ansen",
+    "image": "covers/dy-7163668029010611486.webp",
+    "post": "7163668029010611486",
+    "label": "安森垚（yáo）",
+    "source": "https://www.douyin.com/video/7163668029010611486",
+    "reference": 758,
+    "avatar": "covers/face-ansen.jpg"
+  },
+  "physics": {
+    "id": "physics",
+    "source": "https://www.bilibili.com/video/BV1ivSYzwEmf",
+    "post": "BV1ivSYzwEmf",
+    "reference": 708,
+    "label": "不刷题的吴姥姥",
+    "avatar": "covers/avatar-physics.webp",
+    "image": "covers/poster-physics.jpg",
+    "listing": 704
+  },
+  "lichuan": {
+    "id": "lichuan",
+    "source": "https://www.bilibili.com/video/BV1yA4y1D7Gf",
+    "post": "BV1yA4y1D7Gf",
+    "reference": 219,
+    "label": "利利川",
+    "avatar": "covers/avatar-lichuan.webp",
+    "image": "covers/poster-lichuan.jpg",
+    "listing": 218
+  },
+  "sailei": {
+    "id": "sailei",
+    "source": "https://www.bilibili.com/video/BV1Du411x7NQ",
+    "post": "BV1Du411x7NQ",
+    "reference": 1114,
+    "label": "赛雷三分钟",
+    "avatar": "covers/avatar-sailei.webp",
+    "image": "covers/poster-sailei.jpg",
+    "listing": 1112
+  },
+  "ming": {
+    "id": "ming",
+    "source": "https://www.bilibili.com/video/BV1fAUYzFEbm",
+    "post": "BV1fAUYzFEbm",
+    "reference": 162,
+    "label": "小透明明TM",
+    "avatar": "covers/avatar-ming.webp",
+    "image": "covers/poster-ming.jpg",
+    "listing": 162
+  },
+  "medical": {
+    "id": "medical",
+    "source": "https://www.bilibili.com/video/BV1bJmfznEWd",
+    "post": "BV1bJmfznEWd",
+    "reference": 149,
+    "label": "医学边界",
+    "avatar": "covers/avatar-medical.webp",
+    "image": "covers/poster-medical.jpg",
+    "listing": 149
+  },
+  "shen": {
+    "id": "shen",
+    "image": "covers/dy-7462621663696293159.webp",
+    "post": "7462621663696293159",
+    "label": "沈万一",
+    "source": "https://www.douyin.com/video/7462621663696293159",
+    "reference": 281,
+    "avatar": "covers/face-shen.jpg"
+  },
+  "hanzi": {
+    "id": "hanzi",
+    "source": "https://tv.cctv.com/2012/12/15/VIDA1355575000476220.shtml",
+    "image": "covers/poster-hanzi.jpg",
+    "reference": 8
+  },
+  "planet": {
+    "id": "planet",
+    "source": "https://www.bilibili.com/video/BV1SU4y1A7wX",
+    "post": "BV1SU4y1A7wX",
+    "reference": 220,
+    "label": "星球研究所",
+    "avatar": "covers/avatar-planet.webp",
+    "image": "covers/poster-planet.jpg",
+    "listing": 220
+  },
+  "fang": {
+    "id": "fang",
+    "source": "https://www.bilibili.com/video/BV16VUTz4E5g",
+    "post": "BV16VUTz4E5g",
+    "reference": 275,
+    "label": "芳斯塔芙",
+    "avatar": "covers/avatar-fang.webp",
+    "image": "covers/poster-fang.jpg",
+    "listing": 275
+  },
+  "colors": {
+    "id": "colors",
+    "source": "https://m.bjnews.com.cn/detail/1744352688168269.html",
+    "image": "covers/poster-colors.png"
+  },
+  "zi": {
+    "id": "zi",
+    "source": "https://tv.cctv.com/2022/04/04/VIDACO0Ql6L8Q7t41qzriSTy220404.shtml",
+    "image": "covers/poster-zi.jpg",
+    "reference": 70
+  },
+  "shanhai": {
+    "id": "shanhai",
+    "source": "https://tv.cctv.com/2023/08/25/VIDAgMsTJdZdANqIZkETRzVT230825.shtml",
+    "image": "covers/poster-shanhai.jpg",
+    "reference": 16
+  },
+  "jiang": {
+    "id": "jiang",
+    "source": "https://www.bilibili.com/video/BV1uiSszbEDo",
+    "post": "BV1uiSszbEDo",
+    "reference": 233,
+    "label": "江寻千",
+    "avatar": "covers/avatar-jiang.webp",
+    "image": "covers/poster-jiang.jpg",
+    "listing": 232
+  },
+  "ziqi": {
+    "id": "ziqi",
+    "source": "https://www.bilibili.com/video/BV19k4y127pr",
+    "post": "BV19k4y127pr",
+    "reference": 146,
+    "label": "李子柒",
+    "avatar": "covers/avatar-ziqi.webp",
+    "image": "covers/poster-ziqi.jpg",
+    "listing": 145
+  },
+  "aimee": {
+    "id": "aimee",
+    "source": "https://www.bilibili.com/video/BV1aD4y1d7r8",
+    "post": "BV1aD4y1d7r8",
+    "reference": 390,
+    "label": "雁鸿Aimee",
+    "avatar": "covers/avatar-aimee.webp",
+    "image": "covers/poster-aimee.jpg",
+    "listing": 388
+  },
+  "peng": {
+    "id": "peng",
+    "source": "https://www.bilibili.com/video/BV1N5Sgz7EzP",
+    "post": "BV1N5Sgz7EzP",
+    "reference": 133,
+    "label": "彭南科",
+    "avatar": "covers/avatar-peng.webp",
+    "image": "covers/poster-peng.jpg",
+    "listing": 133
+  },
+  "shanbai": {
+    "id": "shanbai",
+    "source": "https://www.bilibili.com/video/BV1LRxi6aEtj",
+    "post": "BV1LRxi6aEtj",
+    "reference": 69,
+    "label": "归乡人山白",
+    "avatar": "covers/avatar-shanbai.webp",
+    "image": "covers/poster-shanbai.jpg",
+    "listing": 69
+  },
+  "hunzhi": {
+    "id": "hunzhi",
+    "image": "covers/dy-7720480339788942602.jpg",
+    "post": "7720480339788942602",
+    "label": "混知",
+    "source": "https://www.douyin.com/video/7720480339788942602",
+    "reference": 641,
+    "avatar": "covers/face-hunzhi.jpg"
+  },
+  "yidian": {
+    "id": "yidian",
+    "source": "https://www.bilibili.com/video/BV1dAUJzQEUs",
+    "post": "BV1dAUJzQEUs",
+    "reference": 105,
+    "label": "亿点点不一样",
+    "avatar": "covers/avatar-yidian.webp",
+    "image": "covers/poster-yidian.jpg",
+    "listing": 105
+  },
+  "bidao": {
+    "id": "bidao",
+    "source": "https://www.bilibili.com/video/BV11yrkYME4G",
+    "post": "BV11yrkYME4G",
+    "reference": 178,
+    "label": "毕导",
+    "avatar": "covers/avatar-bidao.webp",
+    "image": "covers/poster-bidao.jpg",
+    "listing": 177
+  },
+  "law": {
+    "id": "law",
+    "image": "covers/dy-7718832795618905344.jpg",
+    "post": "7718832795618905344",
+    "label": "桃矢王唯",
+    "source": "https://www.douyin.com/video/7718832795618905344",
+    "reference": 1814,
+    "avatar": "covers/face-law.jpg"
+  },
+  "model": {
+    "id": "model",
+    "source": "https://www.bilibili.com/video/BV1eWS3zFEMU",
+    "post": "BV1eWS3zFEMU",
+    "reference": 300,
+    "label": "模型师老原儿",
+    "avatar": "covers/avatar-model.webp",
+    "image": "covers/poster-model.jpg",
+    "listing": 300
+  },
+  "huazha": {
+    "id": "huazha",
+    "source": "https://www.bilibili.com/video/BV1NRUozkEGF",
+    "post": "BV1NRUozkEGF",
+    "reference": 298,
+    "label": "画渣花小烙",
+    "avatar": "covers/avatar-huazha.webp",
+    "image": "covers/poster-huazha.jpg",
+    "listing": 298
+  },
+  "ganfan": {
+    "id": "ganfan",
+    "image": "covers/dy-7562044298150104379.webp",
+    "post": "7562044298150104379",
+    "label": "热爱干饭饭饭",
+    "source": "https://www.douyin.com/video/7562044298150104379",
+    "reference": 243,
+    "avatar": "covers/face-ganfan.jpg"
+  },
+  "tu": {
+    "id": "tu",
+    "source": "https://www.bilibili.com/video/BV12CkszMEkz",
+    "post": "BV12CkszMEkz",
+    "reference": 451,
+    "label": "兔叭咯",
+    "avatar": "covers/avatar-tu.webp",
+    "image": "covers/poster-tu.jpg",
+    "listing": 451
+  },
+  "feizhi": {
+    "id": "feizhi",
+    "source": "https://www.bilibili.com/bangumi/media/md28230069",
+    "image": "covers/poster-feizhi.jpg"
+  },
+  "chem": {
+    "id": "chem",
+    "source": "https://www.bilibili.com/bangumi/media/md28233301",
+    "image": "covers/poster-chem.png"
+  },
+  "lin": {
+    "id": "lin",
+    "source": "https://www.bilibili.com/video/BV1mJCXzHE6q",
+    "post": "BV1mJCXzHE6q",
+    "reference": 203,
+    "label": "小Lin说",
+    "avatar": "covers/avatar-lin.webp",
+    "image": "covers/poster-lin.jpg",
+    "listing": 201
+  },
+  "baichi": {
+    "id": "baichi",
+    "source": "https://www.bilibili.com/video/BV1LT4y1s7QJ",
+    "post": "BV1LT4y1s7QJ",
+    "reference": 1405,
+    "label": "我是不白吃",
+    "avatar": "covers/avatar-baichi.webp",
+    "image": "covers/poster-baichi.jpg",
+    "listing": 1405
+  },
+  "zebra": {
+    "id": "zebra",
+    "source": "https://www.bilibili.com/video/BV1W6XnBcEiY",
+    "post": "BV1W6XnBcEiY",
+    "reference": 537,
+    "label": "斑马百科",
+    "avatar": "covers/avatar-zebra.webp",
+    "image": "covers/poster-zebra.jpg",
+    "listing": 373
+  },
+  "qiuzhi": {
+    "id": "qiuzhi",
+    "image": "covers/dy-7391638257118891298.webp",
+    "post": "7391638257118891298",
+    "label": "秋芝2046",
+    "source": "https://www.douyin.com/video/7391638257118891298",
+    "reference": 99,
+    "avatar": "covers/face-qiuzhi.jpg"
+  },
+  "samuel": {
+    "id": "samuel",
+    "image": "covers/dy-7637177754944916771.webp",
+    "post": "7637177754944916771",
+    "label": "数字游牧人Samuel",
+    "source": "https://www.douyin.com/video/7637177754944916771",
+    "reference": 197,
+    "avatar": "covers/face-samuel.jpg"
+  },
+  "yi": {
+    "id": "yi",
+    "image": "covers/dy-7717930125232246066.jpg",
+    "post": "7717930125232246066",
+    "label": "林亦LYi",
+    "source": "https://www.douyin.com/video/7717930125232246066",
+    "reference": 366,
+    "avatar": "covers/face-yi.jpg"
+  },
+  "shrimp": {
+    "id": "shrimp",
+    "image": "covers/dy-7451982421114899763.webp",
+    "post": "7451982421114899763",
+    "label": "技术爬爬虾",
+    "source": "https://www.douyin.com/video/7451982421114899763",
+    "reference": 245,
+    "avatar": "covers/face-shrimp.jpg"
+  },
+  "gong": {
+    "id": "gong",
+    "image": "covers/dy-7567323496183844131.jpg",
+    "post": "7567323496183844131",
+    "label": "公与山河",
+    "source": "https://www.douyin.com/video/7567323496183844131",
+    "reference": 47,
+    "avatar": "covers/face-gong.jpg"
+  },
+  "zhuo": {
+    "id": "zhuo",
+    "source": "https://www.bilibili.com/video/BV1LmorBDEUF",
+    "post": "BV1LmorBDEUF",
+    "reference": 112,
+    "label": "一枚卓子",
+    "avatar": "covers/avatar-zhuo.webp",
+    "image": "covers/poster-zhuo.jpg",
+    "listing": 102
+  },
+  "suo": {
+    "id": "suo",
+    "image": "covers/dy-7408030014534470938.jpg",
+    "post": "7408030014534470938",
+    "label": "所长林超",
+    "source": "https://www.douyin.com/video/7408030014534470938",
+    "reference": 262,
+    "avatar": "covers/face-suo.jpg"
+  },
+  "xiao": {
+    "id": "xiao",
+    "image": "covers/dy-7460114807916694836.webp",
+    "post": "7460114807916694836",
+    "label": "晓辉博士",
+    "source": "https://www.douyin.com/video/7460114807916694836",
+    "reference": 501,
+    "avatar": "covers/face-xiao.jpg"
+  },
+  "du": {
+    "id": "du",
+    "image": "covers/dy-7644347037009366326.jpg",
+    "post": "7644347037009366326",
+    "label": "柱子哥TzFilm",
+    "source": "https://www.douyin.com/video/7644347037009366326",
+    "reference": 138,
+    "avatar": "covers/face-du.jpg"
+  }
+}

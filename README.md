@@ -1,0 +1,100 @@
+# 知屿 · 家庭通识影馆
+
+0.2.0 家庭试用版。电视独立联网，下载视频和临时视频仅使用可识别、可写的 U 盘。手机和平板使用本机应用私有目录。Windows 为 x64 便携包，解压后运行「知屿.exe」，本地数据另存到当前用户的应用数据目录。每台设备独立，不需要 NAS、局域网服务器或平台客户端。
+
+使用方法见 [使用说明](使用说明.txt)。仓库不含节目视频、用户凭据或发布签名。安装目录、隐藏构建目录和签名材料不应随源码压缩包分发。
+
+## 工程结构
+
+| 位置 | 用途 |
+| --- | --- |
+| `src/app.tsx`、`views.tsx`、`focus.ts`、`style.css`、`adaptive.css`、`collection.css` | 首页、选集、查找、收藏、下载、设置、遥控器焦点和跨屏布局 |
+| `src/channels.json`、`programs.json`、`artwork.json`、`catalog.ts` | 58 个栏目，54 个有节目。作者标识、分集、原图和统计来源 |
+| `src/uploads.ts`、`listing.ts`、`author-page.js`、`profile.tsx` | 投稿翻页、去重、同作者校验、节目单和抖音页面 |
+| `src/pictures.ts` | 原图缩略图缓存，限 96 张，单张上限 192 KiB，仅保存能解码的图片，不保存临时网址 |
+| `src/media.ts` | 公开元数据、作者匹配、访问限制、视频地址、点播清单校验。动态媒体地址在使用时获取 |
+| `android/app/src/main` | Kotlin、WebView、Media3、存储授权、下载服务及离线播放。电视和移动版共用业务逻辑 |
+| `desktop/`、`src/player.tsx` | Electron 主进程、受限桥接、媒体协议、下载管理、桌面播放界面 |
+| `public/` | 栏目图、头像、单集图、主题照片、图标和入口。构建时生成第三方声明 `NOTICE.txt` |
+| `tests/`、`android/app/src/androidTest/` | 数据、界面、Windows 和 Android 下载及播放测试 |
+
+## 在 Windows 上构建
+
+推荐 PowerShell 7、Node.js 24 和 npm。以下命令从项目根目录运行。新解压的源码需先安装锁定依赖。首次安装 Electron 与 Android 工具链需要可用的依赖源。
+
+```powershell
+npm.cmd ci
+npm.cmd run typecheck
+npm.cmd run build
+npm.cmd test
+npm.cmd run test:ui
+node tests/catalog-pages.mjs
+npm.cmd run dev
+```
+
+界面测试使用本机 Microsoft Edge，在临时页面模拟设备类型和存储状态，拦截远程内容，验证布局与操作。Windows 测试使用隔离的用户目录。`tests/catalog-pages.mjs` 会翻遍各栏目的选集页，逐项核对标题、播放键和下载键的作品编号。构建界面使用项目内的片单和主题图，无需执行任何采集命令。
+
+### Windows x64
+
+需要 Python 3 和 Windows 的 `py` 启动器以 UTF-8 打包。先生成最新界面与主进程，再制作压缩包。建议在干净的输出目录执行，避免混入旧版文件。
+
+```powershell
+npm.cmd run build
+npm.cmd run pack:win
+$env:ZHIYU_EXE = (Resolve-Path 'release/知屿-Windows-x64/知屿.exe').Path
+npm.cmd run test:windows
+```
+
+Windows 包未进行 Authenticode 签名。请保留可执行文件旁的资源、组件声明和许可证。不要单独复制 exe。
+
+### Android TV 与移动版
+
+准备 JDK 17 和 Android SDK，包括 Platform 35、Build Tools 35.0.0 和 Platform Tools。设置 `JAVA_HOME`、`ANDROID_HOME`。脚本会优先使用本工作区已有的 `.tools/jdk`、`.tools/sdk`、`.tools/gradle-8.13`，或使用 Android 工程附带的 Gradle Wrapper 8.13。最低 API 24，界面还需要可用且较新的 Android System WebView。
+
+```powershell
+npm.cmd run build
+.\scripts\android.ps1 ':app:assembleTvDebug' ':app:assembleMobileDebug'
+.\scripts\release-android.ps1
+```
+
+发布脚本会重建界面，再构建、签名并检查两个 APK。电视包为 `cn.zhiyu.family.tv`，移动包为 `cn.zhiyu.family`。正式版本与调试版本的密钥不同，请用独立测试设备安装调试版本。
+
+**保留原工作区的 `.signing` 目录和原 Windows 用户环境。** 其中密钥库的口令由 Windows DPAPI 保护。不要提交或公开该目录。换机前要在原用户环境中安排安全迁移。新的源码副本首次运行发布脚本会创建新密钥，无法据此直接覆盖已经安装的原签名版本。
+
+## 播放与下载验证
+
+下载测试需要可用的 FFmpeg，包含 libx264 和 AAC。可用环境变量 `FFMPEG` 指定其可执行文件的绝对路径。生成的 17 秒测试信号仅进入测试目录与 Android 测试 APK。
+
+```powershell
+npm.cmd run fixtures
+npm.cmd run test:offline
+.\scripts\android.ps1 ':app:assembleMobileDebugAndroidTest' ':app:assembleTvDebugAndroidTest'
+```
+
+Android 测试需在专用空白 Android 模拟器安装对应的 debug 应用和 androidTest APK，再用其序列号作为 `$serial` 运行。无盘测试和系统目录授权测试应分开进行。
+
+```powershell
+adb -s $serial shell am instrument -w cn.zhiyu.family.tv.test/cn.zhiyu.family.OfflineInstrumentation
+adb -s $serial shell am instrument -w cn.zhiyu.family.test/cn.zhiyu.family.OfflineInstrumentation
+adb -s $serial shell am instrument -w -e tree yes cn.zhiyu.family.test/cn.zhiyu.family.OfflineInstrumentation
+```
+
+最后一项仅用于模拟器临时目录，在文件选择器授权 Movies/ZhiyuQA。移动版的目录测试只能证明该存储接口可用。电视版会检查可移动卷和 USB 身份，拒绝机身存储。电视首次部署应使用真实设备验证识别、文件夹授权、续传、安全弹出及断网重开。
+
+## 封面和收录口径
+
+- 以原图中的 59 条推荐为准。「小Q不是导盲犬」在两个主题中出现，合并为同一栏目。4 个暂未接入的栏目保留资料与图片。详见交付目录的栏目清单。
+- 每个博主栏目从自己的作品中选一张真实封面。节目取公开海报或宣传图。《寻色中国》取自新京报节目报道。栏目图片来源见 `src/artwork.json`，成品内为 `posters.json`。7 张主题图只用于栏目分类。
+- 按 B 站作者 MID、抖音作者标识或央视节目页核对，投稿以 BV 号去重，分集用 cid 区分。同一 BV 的首集沿用 BV 号以保留旧版下载与进度。投稿封面优先于首帧，后续分集使用分集画面，空白画面回退到对应投稿封面。抖音作品按视频号去重，合集按集号排序。
+- 作者资料页统计、公开列表条数、去重后的投稿数、可选分集数分别记录。主页可能包含付费、合作或图文。登录要求、节目下架和内容筛选都会造成差异。主页数字仅作参考，平台授权在实际播放或下载时重新检查。
+- 已接入抖音主页和部分合集的应用内读取。仅在用户操作时打开指定页面，按作者、页面地址、合集标题和各卡片的作品链接匹配。页面不接入本地应用桥接。Windows 使用单独的内存会话，Android 使用独立 WebView，安卓的网页状态可能由系统保留。未获取登录凭据，不将临时图片地址写入片单。验证或付费作品需要平台开放。内嵌官方播放页不提供知屿下载和续播。
+- 建议年龄沿用清单，家长需要预览，未逐集审核。片源和图片归各自权利人所有，本工程及包供家庭自用。仅保存有权下载的内容。未包含账号共享、会员解锁或跨设备同步。
+
+## 片单维护和检查
+
+正常构建直接使用源码包中的已核对片单和图像，下面的联网维护流程无需在用户设备上运行。原始采集缓存、诊断输出和临时会话均留在开发工作区，不随源码包分发。
+
+1. `scripts/sync-uploads.mjs` 逐页读取 B 站公开投稿目录。遇到请求错误时保留上次游标。`scripts/series.mjs`、`scripts/collect.mjs bili` 可提供额外候选，经 `scripts/supplement.mjs` 核对作品作者和分集。旧的 `scripts/enrich.mjs` 只用于生成候选，不直接覆盖片单。
+2. `scripts/gallery.mjs`、`scripts/douyin-albums.mjs`、`scripts/douyin-episodes.mjs` 只取匹配的展示卡片。可按栏目 ID 限定范围。遇到平台验证、登录或授权要求时停止。不可将主页统计写入已收录数量。
+3. `scripts/originals.mjs` 按参数 `posters`、`douyin` 或 `cctv` 核对图片。分集画面用 `scripts/inspect-frames.mjs` 检测空白。合并前核对 `.tools/catalog-v2` 中的基准片单、作者、图片、完整标记及输出差异，保留旧版备份。只有维护数据齐全时才运行 `node scripts/merge-library.mjs`。合并后重新构建并运行测试。
+4. `node scripts/check-sources.mjs --all` 每栏抽查首集的媒体文件头，不会整集下载。需查看是否有 `unavailable` 或 `skipped`。指定 `ZHIYU_EXE` 后可以用 `node tests/windows.mjs --directory` 和 `node tests/windows.mjs --public planet qiuzhi zi anzhou` 分别检查更新和公开在线播放。以上均会请求外部平台。

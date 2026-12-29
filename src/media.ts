@@ -1,0 +1,204 @@
+import type { Channel, Episode, Media, Selection, Site } from './types.ts'
+
+export type ReadPage = (url: string) => Promise<string>
+export type Prepare = (id:string,media:Media)=>Promise<string>
+export class UnsupportedSource extends Error{}
+type Data = Record<string, any>
+export const domain = (host: string, suffix: string) => host === suffix || host.endsWith('.' + suffix)
+export const mediaDomains = {
+  bili: ['bilivideo.com', 'bilivideo.cn', 'bilibili.com', 'akamaized.net', 'biliapi.net'],
+  douyin: ['snssdk.com', 'amemv.com', 'douyin.com', 'iesdouyin.com', 'douyinvod.com', 'douyinvideo.com', 'bytecdn.cn', 'bytedance.com', 'zjcdn.com', 'ixigua.com', 'ibytedtos.com', 'douyinpic.com'],
+  cctv: ['cntv.cn', 'cctv.com', 'cntv.lxdns.com', 'cntv.cdn20.com', 'cctv.cn', 'cntv.wscdns.com', 'newcntv.qcloudcdn.com'],
+  tencent: []
+} as const
+export function checkUrl(value:string, site:Site) {
+  const u=new URL(value)
+  if(u.protocol!=='https:' || u.username || u.password || u.port || !mediaDomains[site].some(d=>domain(u.hostname,d)))
+    throw new UnsupportedSource('片源地址不受支持')
+  return u.href
+}
+export function parseJson(text:string): Data {
+  try { const j=JSON.parse(text); if(j && typeof j==='object')return j } catch {}
+  throw Error('平台暂未返回可用数据，请稍后重试')
+}
+const restricted='本集需要额外权限或会员，已保留栏目'
+function official(url: string, site: Site) {
+  return checkUrl(url.replace(/^http:\/\//i,'https://'),site)
+}
+export async function biliItem(id:string, read: ReadPage) {
+  if(!/^BV[\da-zA-Z]{10}$/.test(id))throw Error('无效的 BV 号')
+  const item=parseJson(await read('https://api.bilibili.com/x/web-interface/view?bvid='+id))
+  const d=item.data, r=d?.rights
+  if(item.code!==0 || !d || d.bvid!==id || !d.cid)throw Error('该视频暂不可用，可能已下架')
+  if(!r || r.pay || r.ugc_pay || r.arc_pay || r.ugc_pay_preview || r.movie || d.is_upower_exclusive || d.is_upower_play || d.is_paid || d.is_preview)throw Error(restricted)
+  return d
+}
+// These were excluded during editorial review of the initial catalog. Explicitly pasted links
+// still go through a fresh owner, age and availability check at the source.
+const omitFromSuggestions=new Set([
+  'BV1SMCtzXE3J','BV1RNSxzBECx','BV1vTVJ6jEa8','BV1Cy411e7fb','BV1SHStzvEwJ',
+  'BV1X64y1Q7sW','BV1eG4y1G7Wj','BV12wqhYYECZ','BV1864y1c75r','BV1Kwga6tE2m',
+  '7719396678758960438','7677977332983844105'
+])
+export function recommendable(id:string,title:string){
+  return !!title&&!omitFromSuggestions.has(id)&&!/付费专享|大会员|充电专属|充值专属|会员专享|小便池|便便|吸毒|毒品上瘾|缴费观看|抢购|偷偷看|怎么赚钱|商业变现|拼团|抽奖|开售|直播预告|粉丝福利|限时福利|生殖器|强奸|性侵|性骚扰|嫖娼|成人用品|性爱|自慰|开车福利/.test(title)
+}
+export function checkedImage(s?:string){
+  const url=(s||'').replace(/^http:/,'https:').replace(/^\/\//,'https://').split('@')[0]
+  return /^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\/bfs\/[\w./-]+$/.test(url)?url:undefined
+}
+export function durationLabel(sec:number){
+  const t=Math.max(0,Math.floor(sec||0)),h=Math.floor(t/3600),m=Math.floor(t/60)%60
+  return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(t%60).padStart(2,'0')
+}
+export type BiliChapter={cid:string; title:string; secs:number; image?:string}
+export function biliParts(ep:Episode,parts:BiliChapter[]):Episode[]{
+  if(!parts?.length)return [ep]
+  const group=ep.title.trim().slice(0,120)
+  const seen=new Set<string>()
+  return parts.map((part,i)=>{
+    if(!/^\d{1,18}$/.test(part.cid)||seen.has(part.cid))throw Error('分集编号无效')
+    seen.add(part.cid)
+    const head=/^(\d{1,3})[\s、.：·-]+/.exec(part.title)
+    const label=Number(head?.[1])===i+1?part.title.slice(head![0].length):part.title
+    const title=parts.length>1?String(i+1).padStart(2,'0')+' · '+(label||group):group
+    return {...ep,id:i?ep.id+'_p'+part.cid:ep.id,title:title.slice(0,150),cid:part.cid,
+      series:parts.length>1?group:ep.series,number:parts.length>1?i+1:undefined,duration:durationLabel(part.secs),
+      image:i?checkedImage(part.image)||ep.image:ep.image||checkedImage(part.image)}
+  })
+}
+export function fromBiliView(d:Data){
+  return biliParts({id:d.bvid,title:d.title,owner:String(d.owner?.mid),date:d.pubdate,duration:durationLabel(d.duration),image:checkedImage(d.pic)},
+    (d.pages||[]).map((p:Data)=>({cid:String(p.cid),title:p.part,secs:p.duration,image:p.first_frame})))
+}
+async function bili(ep:Episode,download:boolean,read:ReadPage,economy:boolean,prepare?:Prepare):Promise<Media> {
+  const [bvid,suffix]=ep.id.split('_p')
+  const d=await biliItem(bvid,read)
+  const cid=ep.cid||suffix||String(d.cid)
+  if(!/^\d{1,18}$/.test(cid)||(suffix&&suffix!==cid))throw Error('分集编号无效')
+  const page=d.pages?.find((p:Data)=>String(p.cid)===cid)
+  if(!page && cid!==String(d.cid))throw Error('当前分集已更新，请重新添加节目')
+  if(ep.owner && String(d.owner?.mid)!==ep.owner)throw Error('作者信息不匹配，已停止')
+  if(download && d.rights.download!==1)throw Error('作者或平台未开放下载')
+  // A public address may redirect to a CDN not on the allowlist. Ask the same source
+  // for a fresh address in that case only. Rejections and access restrictions propagate.
+  const attempts=prepare?3:1
+  let retriedServer=false
+  for(let n=0;n<attempts;n++){
+    const res=parseJson(await read('https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn='+(economy?16:[80,64,16][n])+'&fnval=1&platform=html5'))
+    const play=res.data
+    if(res.code!==0 || !play || play.is_preview || play.need_vip || play.has_paid===false && play.need_pay || play.drm_type)
+      throw Error('本集暂时无法在应用内播放')
+    if(play.durl?.length!==1 || !play.format?.includes('mp4'))throw Error('平台未提供完整的公开 MP4')
+    const media=play.durl[0]
+    const expected=page?.duration || (!d.pages?.length?d.duration:0)
+    if(expected && Number(play.timelength||media.length||0)+3000<expected*1000)
+      throw Error('平台只提供了部分内容，已保留栏目')
+    for(const raw of [media.url,...(Array.isArray(media.backup_url)?media.backup_url.slice(0,3):[])]){
+      if(typeof raw!=='string')continue
+      let url:string
+      try{url=official(raw,'bili')}catch{continue}
+      const candidate:Media={site:'bili',kind:'mp4',url,size:media.size||undefined,portrait:d.dimension?.height>d.dimension?.width}
+      if(!prepare)return candidate
+      try{
+        const final=await prepare(ep.id,candidate)
+        if(final)return {...candidate,url:checkUrl(final,'bili')}
+      }catch(err){
+        // Retry an explicitly transient gateway response once. Never retry a denial.
+        if(retriedServer||!/（50[234]）/.test(String(err)))throw err
+        retriedServer=true
+      }
+    }
+  }
+  throw Error('视频地址暂不可用')
+}
+
+// Read the public JSON from the mobile share page without executing scripts or using account cookies.
+export function shareItem(s:string,id:string):Data {
+  const m=/window\._ROUTER_DATA\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/.exec(s)
+  if(!m){
+    if(/验证码中间页|安全验证/.test(s))throw Error('抖音要求验证，暂时无法取得公开片源')
+    throw Error('抖音分享页暂不可用，请稍后重试')
+  }
+  const data=parseJson(m[1]).loaderData || {}
+  for(const item of Object.values(data) as Data[]) {
+    const d=item?.videoInfoRes?.item_list?.[0]
+    if(d && String(d.aweme_id)===id) {
+      if(d.is_paid || d.mix_info?.is_paid || d.is_preview || d.charge_info?.is_charge_content || d.status?.is_private)throw Error(restricted)
+      return d
+    }
+  }
+  throw Error('分享内容已失效或不是视频')
+}
+export function dyItem(id:string, read:ReadPage) {
+  if(!/^\d{16,22}$/.test(id))throw Error('抖音作品编号无效')
+  return read('https://www.iesdouyin.com/share/video/'+id+'/').then(s=>shareItem(s,id))
+}
+const normalize=(s:string)=>s.toLowerCase().replace(/[\s·（）()_\-]/g,'').replace('yáo','')
+export function ownerMatches(c:Channel, name:string, profile?:string) {
+  if(c.profile)return c.profile===profile
+  return !!name && normalize(c.name)===normalize(name)
+}
+async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage):Promise<Media> {
+  const d=await dyItem(ep.id,read)
+  if(!ownerMatches(c,d.author?.nickname,d.author?.sec_uid))throw Error('视频与当前栏目作者不一致')
+  if(download && (d.prevent_download || d.status?.allow_download===false || d.video_control?.allow_download===false || d.video?.prevent_download || d.allow_download===false))
+    throw Error('该作品未开放保存')
+  const v=d.video
+  // Preserve original public share URLs, including the watermark.
+  const url=(download && v?.download_addr?.url_list?.[0]) || v?.play_addr?.url_list?.[0]
+  if(!url)throw Error('未找到可播放视频')
+  return {site:'douyin',kind:'mp4',url:official(url,'douyin'),portrait:v.height>v.width}
+}
+export async function cctvItem(link:string, read:ReadPage) {
+  if(!/^\d{4}\/\d{2}\/\d{2}\/VIDE[a-zA-Z0-9]+\.shtml$/.test(link))throw Error('无效的央视视频链接')
+  const page=await read('https://tv.cctv.com/'+link)
+  const id=/(?:var\s+guid|videoCenterId)\s*=\s*["']([0-9a-f]{32})["']/i.exec(page)?.[1]
+  if(!id)throw Error('央视暂无可用视频信息')
+  const d=parseJson(await read('https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do?pid='+id))
+  if(d.ack!=='yes'||String(d.play)!=='1'||String(d.public)!=='1'||String(d.is_protected)!=='0'||String(d.is_preview)!=='0'||String(d.is_invalid_copyright)!=='0')throw Error(restricted)
+  if(!d.hls_url)throw Error('央视暂未提供可用的播放清单')
+  return d
+}
+export function parseVod(input:string, url:string) {
+  if(!input.trimStart().startsWith('#EXTM3U')||/#EXT-X-(?:KEY|SESSION-KEY|MAP|BYTERANGE|DISCONTINUITY|I-FRAMES-ONLY|GAP)\b/.test(input))
+    throw Error('该播放清单暂不支持离线保存')
+  const lines=input.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
+  const parts:{url:string;time:number}[]=[]
+  const variants:{url:string;bw:number}[]=[]
+  for(let i=1;i<lines.length;i++){
+    if(lines[i].startsWith('#'))continue
+    const path=checkUrl(new URL(lines[i],url).href,'cctv')
+    if(lines[i-1].startsWith('#EXT-X-STREAM-INF:')){
+      variants.push({url:path,bw:Number(/BANDWIDTH=(\d+)/.exec(lines[i-1])?.[1])||0});continue
+    }
+    const seconds=Number(/^#EXTINF:([\d.]+)/.exec(lines[i-1])?.[1])
+    if(!seconds||seconds<0||seconds>180||!new URL(path).pathname.endsWith('.ts'))throw Error('仅支持完整的点播节目')
+    parts.push({url:path,time:seconds})
+  }
+  if(variants.length && !parts.length)return {next:variants.sort((a,b)=>b.bw-a.bw)[0].url}
+  if(!parts.length||parts.length>2000||variants.length||!lines.includes('#EXT-X-ENDLIST'))throw Error('暂不支持直播或不完整的分集')
+  return {parts}
+}
+async function cctv(ep:Episode, download:boolean, read:ReadPage): Promise<Media> {
+  const d=await cctvItem(ep.link||'',read)
+  const url=official(d.hls_url,'cctv')
+  if(!download)return {kind:'hls',url,site:'cctv'}
+  if(d.allow_download===false || d.forbid_download)throw Error('本集未开放下载')
+  let list=parseVod(await read(url),url)
+  if(list.next)list=parseVod(await read(list.next),list.next)
+  if(!list.parts?.length)throw Error('播放列表暂不支持下载')
+  return {kind:'hls',url,site:'cctv',segments:list.parts}
+}
+export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, economy=false, prepare?:Prepare):Promise<Media>{
+  const c=s.channel
+  if(c.pending)throw Error(c.pending)
+  if(c.owner&&c.owner!==s.episode.owner||s.episode.profile&&c.profile!==s.episode.profile)
+    throw Error('视频与当前栏目作者不一致')
+  switch(c.source||c.site) {
+    case 'bili': return bili(s.episode,download,read,economy,prepare)
+    case 'douyin': return douyin(c,s.episode,download,read)
+    case 'cctv': return cctv(s.episode,download,read)
+    default: throw Error('此栏目暂未接入')
+  }
+}

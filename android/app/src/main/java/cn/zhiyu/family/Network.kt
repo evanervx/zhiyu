@@ -1,0 +1,141 @@
+package cn.zhiyu.family
+
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal open class Notice(message:String): IOException(message)
+private class UnsupportedSource:Notice("片源地址暂不支持")
+internal fun requireUser(test:Boolean, reason:String) { if (!test) throw Notice(reason) }
+internal fun Throwable.messageForUser() = if (this is Notice) message ?: "操作失败" else when (this) {
+    is java.net.SocketTimeoutException -> "连接超时，请稍后重试"
+    is SecurityException -> "存储权限失效，请重新选择 U 盘"
+    else -> "操作未完成，请检查网络和存储后重试"
+}
+internal object Network {
+    const val MOBILE="Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    const val WEB="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val allow=mapOf(
+        "bili" to listOf("bilivideo.com","bilivideo.cn","bilibili.com","akamaized.net","biliapi.net"),
+        "douyin" to listOf("snssdk.com","amemv.com","douyin.com","iesdouyin.com","douyinvod.com","douyinvideo.com","bytecdn.cn","bytedance.com","zjcdn.com","ixigua.com","ibytedtos.com","douyinpic.com"),
+        "cctv" to listOf("cntv.cn","cctv.com","cntv.lxdns.com","cntv.cdn20.com","cctv.cn","cntv.wscdns.com","newcntv.qcloudcdn.com")
+    )
+    fun referer(site:String)=when(site) {
+        "bili" -> "https://www.bilibili.com/"
+        "douyin" -> "https://www.iesdouyin.com/"
+        else -> "https://tv.cctv.com/"
+    }
+    fun agent(site:String)=if(site=="douyin") MOBILE else WEB
+    val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(12,TimeUnit.SECONDS).readTimeout(23,TimeUnit.SECONDS).build()
+    fun validId(id:String):Boolean = id.matches(Regex("BV[A-Za-z0-9]{10}(?:_p[0-9]{1,18})?|[0-9]{16,22}|VIDE[a-zA-Z0-9]{10,60}"))
+    private fun basic(u:HttpUrl){
+        requireUser(u.isHttps && u.username.isEmpty() && u.password.isEmpty() && u.port==443,"只支持来源平台安全地址")
+    }
+    fun check(u:HttpUrl,site:String) {
+        basic(u)
+        if(allow[site]?.any{u.host==it||u.host.endsWith("."+it)}!=true)throw UnsupportedSource()
+    }
+    // Only allow these nodes after an official Bilibili redirect for the same MP4.
+    private val deliveryHosts=setOf("sd15.huatongcloud.com","txl3.nexitech.cn")
+    private val uploadHost=Regex("upos-[a-z0-9-]+\\.bilivideo\\.com")
+    private val uploadPath=Regex("/upgcxcode/\\d{2}/\\d{2}/\\d+/[\\w-]+\\.mp4")
+    internal fun deliveryRedirect(previous:HttpUrl?,next:HttpUrl,site:String):Boolean{
+        return site=="bili"&&previous!=null&&previous.host.matches(uploadHost)&&previous.encodedPath.matches(uploadPath)&&
+            previous.isHttps&&previous.port==443&&previous.username.isEmpty()&&previous.password.isEmpty()&&
+            next.host in deliveryHosts&&next.isHttps&&next.port==443&&next.username.isEmpty()&&next.password.isEmpty()&&
+            previous.encodedPath==next.encodedPath
+    }
+    fun validate(id:String,m:JSONObject,download:Boolean=false) {
+        val site=m.getString("site")
+        val expected=when {id.startsWith("BV")->"bili";id.startsWith("VIDE")->"cctv";else->"douyin"}
+        requireUser(validId(id) && site==expected && m.getString("kind")==if(site=="cctv")"hls" else "mp4","节目来源异常")
+        check(m.getString("url").toHttpUrl(),site)
+        if (site=="cctv" && download) {
+            val seg=m.getJSONArray("segments")
+            requireUser(seg.length() in 1..2000,"分集不完整")
+            for(i in 0 until seg.length()){
+                val part=seg.getJSONObject(i)
+                check(part.getString("url").toHttpUrl(),site)
+                requireUser(part.getDouble("time") in 0.001..180.0,"分段时间无效")
+            }
+        }
+    }
+    fun text(url:String,expand:Boolean):String {
+        val u=url.toHttpUrl()
+        basic(u)
+        if(expand)requireUser(u.host=="b23.tv" || u.host=="v.douyin.com","不支持该分享链接")
+        val p=u.encodedPath
+        val site=when(u.host){
+            "b23.tv" -> if(expand && p.matches(Regex("/[a-zA-Z0-9]+/?"))) "bili" else null
+            "v.douyin.com" -> if(expand && p.matches(Regex("/[a-zA-Z0-9_-]+/?"))) "douyin" else null
+            "api.bilibili.com" -> if(p in listOf("/x/web-interface/view","/x/player/playurl","/x/web-interface/card","/x/v2/medialist/resource/list")) "bili" else null
+            "www.iesdouyin.com" -> if(p.matches(Regex("/share/video/[0-9]+/?"))) "douyin" else null
+            "tv.cctv.com" -> if(p.matches(Regex("/[0-9]+/[0-9]+/[0-9]+/VIDE\\w+\\.shtml"))||p in listOf(
+                "/2023/08/25/VIDAgMsTJdZdANqIZkETRzVT230825.shtml","/2022/04/04/VIDACO0Ql6L8Q7t41qzriSTy220404.shtml","/2012/12/15/VIDA1355575000476220.shtml")) "cctv" else null
+            "vdn.apps.cntv.cn" -> if(p=="/api/getHttpVideoInfo.do") "cctv" else null
+            else -> if(p.endsWith(".m3u8")) "cctv" else null
+        } ?: throw Notice("暂不支持此来源")
+        val response=open(url,site,shortLink=expand)
+        response.use{
+            if(expand)return it.request.url.toString()
+            val body=it.body?:throw Notice("平台暂无数据")
+            val src=body.source()
+            requireUser(!src.request(3_500_001),"节目资料过大")
+            return src.readUtf8()
+        }
+    }
+    fun prepare(id:String,media:JSONObject):String{
+        validate(id,media)
+        requireUser(media.getString("site")=="bili","此来源不支持预检")
+        return try{
+            val source=media.getString("url")
+            open(source,"bili",probe=true).use{if(it.request.url.host in deliveryHosts)source else it.request.url.toString()}
+        }catch(e:UnsupportedSource){""}
+    }
+    fun playerClient(site:String)=client.newBuilder().addInterceptor { chain->
+        var request=chain.request()
+        var previous:HttpUrl?=null
+        repeat(7){
+            if(!deliveryRedirect(previous,request.url,site))check(request.url,site)
+            val response=chain.proceed(request)
+            if(!response.isRedirect)return@addInterceptor response
+            response.use{r->
+                val url=r.header("Location")?.let(request.url::resolve)?:throw Notice("片源地址已失效")
+                previous=request.url
+                request=request.newBuilder().url(if(url.isHttps)url else url.newBuilder().scheme("https").build()).build()
+            }
+        }
+        throw Notice("链接重定向过多")
+    }.build()
+    fun open(url:String, site:String,offset:Long=0,shortLink:Boolean=false,probe:Boolean=false,onCall:((okhttp3.Call)->Unit)?=null):Response {
+        var address=url.toHttpUrl()
+        var previous:HttpUrl?=null
+        repeat(7){i->
+            if((i>0 || !shortLink)&&!deliveryRedirect(previous,address,site))check(address,site)
+            val request=Request.Builder().url(address)
+                .header("User-Agent",agent(site)).header("Referer",referer(site))
+            if(probe)request.header("Range","bytes=0-15") else if(offset>0)request.header("Range","bytes="+offset+"-")
+            val call=client.newCall(request.build())
+            onCall?.invoke(call)
+            val res=call.execute()
+            if(res.isRedirect){
+                res.use {
+                    val next=it.header("Location")?.let(address::resolve)?:throw Notice("节目地址已失效")
+                    previous=address
+                    address=if(!next.isHttps)next.newBuilder().scheme("https").build() else next
+                }
+            }else if(res.code==200 || res.code==206) return res
+            else {
+                res.close()
+                throw Notice(if (res.code==403) "来源拒绝访问，请稍后重试" else "节目暂时不可用（"+res.code+"）")
+            }
+        }
+        throw Notice("链接重定向过多")
+    }
+}

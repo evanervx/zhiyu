@@ -1,0 +1,109 @@
+import https from 'node:https'
+import type { IncomingMessage } from 'node:http'
+import { checkUrl, UnsupportedSource } from '../src/media.ts'
+import type { Site, Media } from '../src/types.ts'
+
+const mobile='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
+const desktop='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+const origin={bili:'https://www.bilibili.com/',douyin:'https://www.iesdouyin.com/',cctv:'https://tv.cctv.com/',tencent:''}
+export function metaSite(link: string, expand=false): Site {
+  const u=new URL(link)
+  const h=u.hostname, p=u.pathname
+  if (u.protocol!=='https:'||u.username||u.password||u.port)throw Error('仅支持安全链接')
+  if (expand) {
+    if(h==='b23.tv' && /^\/[A-Za-z0-9]+\/?$/.test(p))return 'bili'
+    if(h==='v.douyin.com' && /^\/[A-Za-z0-9_-]+\/?$/.test(p))return 'douyin'
+  } else {
+    if(h==='api.bilibili.com' && ['/x/player/playurl','/x/web-interface/view','/x/web-interface/card','/x/v2/medialist/resource/list'].includes(p))return 'bili'
+    if(h==='www.iesdouyin.com' && /^\/share\/video\/\d+\/?$/.test(p))return 'douyin'
+    if(h==='tv.cctv.com' && (/^\/\d+\/\d+\/\d+\/VIDE\w+\.shtml$/.test(p)||[
+      '/2023/08/25/VIDAgMsTJdZdANqIZkETRzVT230825.shtml','/2022/04/04/VIDACO0Ql6L8Q7t41qzriSTy220404.shtml','/2012/12/15/VIDA1355575000476220.shtml'
+    ].includes(p)) || h==='vdn.apps.cntv.cn' && p==='/api/getHttpVideoInfo.do' || p.endsWith('.m3u8') && checkUrl(link,'cctv'))return 'cctv'
+  }
+  throw Error('暂不支持此来源')
+}
+export function guardMedia(id:string, media: Media, saving=false) {
+  const site=/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)?'bili':/^\d{16,22}$/.test(id)?'douyin':/^VIDE\w{10,60}$/.test(id)?'cctv':null
+  if(!site || site!==media?.site || media.kind!==(site==='cctv'?'hls':'mp4'))throw Error('节目来源不一致')
+  checkUrl(media.url,site)
+  if(saving && media.kind==='hls'){
+    if(!media.segments || !media.segments.length || media.segments.length>2000)throw Error('分集清单异常')
+    for(const part of media.segments){
+      checkUrl(part.url,site)
+      if(!(part.time>0 && part.time<=180))throw Error('分段时间异常')
+    }
+  }
+}
+function requestOnce(url: string, site: Site, range?: string, signal?: AbortSignal) {
+  return new Promise<IncomingMessage>((resolve,reject)=>{
+    const req=https.get(url,{headers:{'User-Agent':site==='douyin'?mobile:desktop,'Accept':'*/*','Accept-Encoding':'identity',
+      Referer:origin[site],...(range?{Range:range}:{})}, signal},resolve)
+    req.setTimeout(22000,()=>req.destroy(Error('连接超时')))
+    req.on('error',reject)
+  })
+}
+// Two delivery nodes observed on older Bilibili uploads. Never accept a direct
+// link to either host or let a redirect switch the file, service or credentials.
+export function deliveryRedirect(previous:string|undefined,next:string,site:Site){
+  if(!previous||site!=='bili')return false
+  const from=new URL(previous), to=new URL(next)
+  return /^upos-[a-z0-9-]+\.bilivideo\.com$/.test(from.hostname)
+    && /^\/upgcxcode\/\d{2}\/\d{2}\/\d+\/[\w-]+\.mp4$/.test(from.pathname)
+    && from.protocol==='https:'&&!from.port&&!from.username&&!from.password
+    && ['sd15.huatongcloud.com','txl3.nexitech.cn'].includes(to.hostname)
+    && to.protocol==='https:'&&!to.port&&!to.username&&!to.password
+    && to.pathname===from.pathname
+}
+export async function remote(link:string,site:Site,range?:string,signal?:AbortSignal,expand=false) {
+  let url=link,previous:string|undefined
+  for(let i=0;i<=6;i++){
+    const delivery=deliveryRedirect(previous,url,site)
+    if(!delivery&&(!expand || i>0))checkUrl(url,site)
+    const res=await requestOnce(url,site,range,signal)
+    const status=res.statusCode || 0
+    if(status>=300 && status<400 && res.headers.location) {
+      res.destroy()
+      previous=url
+      url=new URL(res.headers.location,url).href.replace(/^http:/,'https:')
+      continue
+    }
+    if(![200,206].includes(status)) {
+      res.destroy()
+      throw Error(status===403?'片源拒绝访问，请重新打开本集':status===404?'节目已下架或链接失效':'来源暂不可用（'+status+'）')
+    }
+    // Keep the platform URL for seeks and resumed transfers, which must revalidate each hop.
+    return {res,url:delivery?previous!:url}
+  }
+  throw Error('链接重定向过多')
+}
+export async function prepare(id:string,media:Media) {
+  guardMedia(id,media)
+  if(media.site!=='bili')throw Error('此来源不支持预检')
+  try {
+    const {res,url}=await remote(media.url,media.site,'bytes=0-15',AbortSignal.timeout(12000))
+    res.destroy()
+    return url
+  }catch(e){
+    if(e instanceof UnsupportedSource)return ''
+    throw e
+  }
+}
+export async function readText(res:IncomingMessage, limit=3_500_000) {
+  const chunks:Buffer[]=[]
+  let length=0
+  for await (const chunk of res) {
+    length+=chunk.length
+    if(length>limit)throw Error('返回内容过大')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+export async function metadata(url:string,expand=false){
+  const site=metaSite(url,expand)
+  const {res,url:final}=await remote(url,site,undefined,AbortSignal.timeout(28000),expand)
+  if(expand){ res.destroy(); return final }
+  return readText(res)
+}
+export function mediaType(site:Site, url:string) {
+  return site==='cctv' && new URL(url).pathname.endsWith('.ts')?'video/mp2t':'video/mp4'
+}
