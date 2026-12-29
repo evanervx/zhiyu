@@ -98,10 +98,19 @@ export function programmeIndex(sources:Sources,base:Record<string,Episode[]>,ext
   for(const [id,channel] of sources.all){
     const added=extras[id]||[]
     const allowed=older.size?added.filter(e=>!e.collaborator||!e.owner||!older.has(e.owner)):added
-    const list=rows[id]=[...allowed,...(base[id]||[])]
+    const originals=base[id]||[]
+    if(allowed.some(ep=>ep.after)){
+      const list:Episode[]=rows[id]=[]
+      const anchors=new Map(originals.map(e=>[e.id,[] as Episode[]]))
+      for(const ep of allowed)(ep.after&&anchors.get(ep.after)||list).push(ep)
+      for(const ep of originals){
+        list.push(ep)
+        for(const later of anchors.get(ep.id)!)list.push(later)
+      }
+    }else rows[id]=[...allowed,...originals]
     // A shared BV keeps one history and download. Prefer its original
     // publisher for global results, while both profiles keep their own rows.
-    for(const episode of list)if(!episode.collaborator||!selections[episode.id])selections[episode.id]={channel,episode}
+    for(const episode of rows[id])if(!episode.collaborator||!selections[episode.id])selections[episode.id]={channel,episode}
   }
   for(const c of sources.channels)episodes[c.id]=rows[sourceId(c)]
   return {rows,episodes,selections}

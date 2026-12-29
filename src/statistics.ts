@@ -6,6 +6,7 @@ export interface VideoStats {
   likes?:number
   comments?:number
   measured?:number
+  duration?:string
 }
 const count=(x:unknown):number|undefined=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0?x:undefined
 export const validTime=(x:unknown):number|undefined=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=946656000&&x<=Date.now()/1000+86400?x:undefined

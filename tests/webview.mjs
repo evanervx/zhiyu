@@ -94,6 +94,34 @@ async function playAndList(){
  assert.equal(author.w,frame.w)
  assert.ok(author.h<frame.h,'author panel resized without reopening')
  console.log('PASS connected video, pause/seek, receipt of profile rows, navigation bounds')
+ const task=602,index={channel:'user-d-'+p,linked:true,top:.1,task}
+ await call('openProfile',index)
+ await assert.rejects(()=>call('readProfile',{advance:false,task:task-1}))
+ await call('closeSync',{task:task-1})
+ const seen=new Set()
+ await soon('hidden list crosses page 1',async()=>{
+   const result=await call('readProfile',{advance:true,task})
+   if(result.status==='waiting'||result.status==='unrelated')return false
+   assert.equal(result.status,'ok')
+   assert.equal(result.total,70)
+   assert.equal(result.canCollect,true)
+   for(const row of result.rows){assert.equal(row.profile,p);seen.add(row.id)}
+   return result.more===false
+ },18000)
+ assert.equal(seen.size,70)
+ assert.equal((await call('readProfile',{advance:true,collections:true,task})).status,'waiting')
+ const list=await call('readProfile',{advance:false,collections:true,task})
+ assert.equal(list.status,'ok')
+ assert.deepEqual(list.collections,[{profile:p,id:'7210000000000000001',title:'科学课堂',count:8}])
+ console.log('PASS connected hidden author collection tab with validated album ID, title and count')
+ await call('closeSync',{task})
+ await soon('hidden snapshot',()=>snapshots.some(s=>s.mode==='profile'&&!s.visible))
+ await profile()
+ await call('closeSync',{task})
+ await assert.rejects(()=>call('openProfile',index))
+ await soon('manual survives old close',async()=>(await call('readProfile',{advance:false})).status==='ok')
+ await call('closeProfile')
+ console.log('PASS hidden 21 to 70, no window, stale task isolation and foreground priority')
 }
 try{
  await launch('accept')

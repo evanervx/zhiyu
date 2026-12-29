@@ -5,7 +5,7 @@ import {Bookmark, Check, ChevronRight, CircleAlert, Download, Link2, ListFilter,
 import {channels as builtIn, programs, peers, match, preferences, topicKeys, topics, topicArt, art, thumb, editorial, featured, artwork, fromShare, labels} from './catalog'
 import type { Prefs } from './catalog'
 import {call, errorMessage,getChoices,highSource,inspectDouyin,selectDouyin,read,memberRead,webLevels,target} from './bridge'
-import { Header, Card, Hero, Shelf, Empty, Info, Downloads, tv, destination, EpisodePic, partLabel } from './views'
+import { Header, Card, Hero, Shelf, Empty, ExploreButton, Info, Downloads, tv, destination, EpisodePic, partLabel } from './views'
 import type { Page,MainProps } from './views'
 import {Player} from './player'
 import type {Session} from './player'
@@ -18,11 +18,12 @@ import './adaptive.css'
 import './collection.css'
 import {postCount} from './uploads'
 import {useUploads} from './use-uploads'
-import {cctvIndex} from './listing'
+import {broadcast,deferSite,recordVisit,restrictedResponse} from './automatic'
+import {useAutomatic,useForeground} from './use-automatic'
 import {cacheExclusive,rememberPicture} from './pictures'
 import {ProfilePanel} from './profile'
 import {AvailabilityLabel,VideoDetails,VideoLine} from './video-details'
-import {listedAccess,refreshStats,statsFor,statusFor,trackVideo,updateStats} from './video-data'
+import {listedAccess,needsInfo,refreshStats,statusFor,trackVideo,updateStats} from './video-data'
 import {AccountSettings,active as signed,useAccounts} from './account-ui'
 import {platformOf} from './platform'
 import {counterpart,groupSources,programmeIndex,siteOf,siteShort,sourceId,sourceCounts} from './sources'
@@ -127,7 +128,16 @@ function App(){
   const displayed=slides.length?(preview&&ok(byId(preview))?byId(preview):slides[slideIndex%slides.length]):undefined
   const channel=byId(route.detail||'')
   const activeSource=channel&&visible.includes(channel)?channel:undefined
-  const updates=useUploads(prefs,setPrefs,sources,activeSource,offline,note)
+  const foreground=useForeground()
+  const canRead=prefs.autoUpdate&&foreground&&!offline&&!busy&&!session&&!portal&&!official&&!editing&&!videoInfo
+  const canAuto=canRead&&!modal
+  const activeAuto=canAuto&&!!activeSource&&page==='detail'
+  const idleAuto=canAuto&&!pending&&['home','explore','saved'].includes(page)
+  const uploadsAllowed=idleAuto||canRead&&page==='detail'&&!!activeSource&&(!modal||!!modal.field)
+  const updates=useUploads(prefs,setPrefs,sources,activeSource,uploadsAllowed,note)
+  const linked=accounts.linked.douyin&&signed(accounts.states.douyin)
+  const autoStatus=useAutomatic({prefs,setPrefs,current:activeSource,sources,originals,enabled:activeAuto||idleAuto,
+    idle:idleAuto,linked,updates,holdDouyinUntil:accounts.pauseUntil})
   const activeKey=activeSource?.owner?sourceId(activeSource):''
   useEffect(()=>{
     if(activeKey&&!offline)cacheExclusive(sourceRows[activeKey]||[])
@@ -503,14 +513,14 @@ function App(){
             if(other.owner&&found.isNew)updates.start(other,found.first)
             navigate({page:'detail',detail:c.id,episode:found.episode?.id})
           }
-          note('已关联'+name+(other.profile&&!found.episode&&found.isNew?'，点「更新作品」读取节目':''))
+          note('已关联'+name+(other.profile&&!found.episode&&found.isNew?prefs.autoUpdate?'，将自动读取作品':'，点「更新作品」读取节目':''))
         }})
       })
     }})
   }
   function addLink(asChannel=false){
     showModal({title:asChannel?'添加频道':'添加节目',field:true,
-      body:asChannel?'B 站可粘贴作者主页（如 https://space.bilibili.com/946974）或 BV 号。也支持抖音作者主页、作品分享链接和央视网单集链接。':'粘贴 B 站、抖音或央视网的一条作品链接。新作者可以同时创建频道。',
+      body:asChannel?'B 站可粘贴作者主页（如 https://space.bilibili.com/946974）或 BV 号。也支持抖音作者主页、作品分享链接，以及央视网节目单或单集链接。':'粘贴 B 站、抖音或央视网的一条作品链接。新作者可以同时创建频道。',
       confirm:asChannel?'识别频道':'识别节目',act:()=>{
         const raw=input.current?.value||''
         run('识别链接',async valid=>{
@@ -524,18 +534,22 @@ function App(){
             setEditing({channel:result.channel,draft:result});return
           }
           const found=byId(id)
+          const album=result.channel.album
+          const bindAlbum=album&&prefs.added.some(c=>c.id===rowKey&&!c.album&&c.site==='cctv')
+          const albumChange=bindAlbum?{added:prefs.added.map(c=>c.id===rowKey?{...c,album}:c)}:{}
           if(removed.has(id)){
             showModal({title:'此频道已删除',body:'恢复「'+found.name+'」并保留原来的节目和观看记录？',
               confirm:'恢复频道',act:()=>{
                 const extras=extraRows(rowKey,result.parts)
-                if(commitDirectory({removed:prefs.removed.filter(n=>n!==id),extras}))note('已恢复「'+found.name+'」')
+                if(commitDirectory({removed:prefs.removed.filter(n=>n!==id),extras,...albumChange}))note('已恢复「'+found.name+'」')
               }})
             return
           }
           if(!visible.includes(found))throw Error('该频道已存在，超出当前家庭年龄范围')
           const extras=extraRows(rowKey,result.parts)
           const changed=extras!==live.current.extras
-          if(changed&&!commitDirectory({extras}))return
+          if((bindAlbum||changed)&&!commitDirectory({extras,...albumChange}))return
+          if(bindAlbum)recordVisit(result.channel,'updated')
           if(result.episode){
             void rememberPicture(result.episode.id,thumb(result.episode),result.episode.exclusive)
             cacheExclusive(result.parts)
@@ -556,14 +570,15 @@ function App(){
       extras:fresh.length?{...old.extras,[key]:[...fresh,...(old.extras[key]||[])]}:old.extras
     }))
     const n=postCount(fresh)
+    if(!official?.series)recordVisit(c,partial?'partial':'updated',linked)
     note(partial?'读取中断，已保留原片库和 '+n+' 条新内容':n?'已加入 '+n+' 条新内容':'当前读取范围内暂无新增')
   }
   function fillDates(c:Channel,rows:Episode[]){
-    if(!visible.includes(c)||!c.profile||c.pending)return
+    if(!visible.includes(c)||c.pending)return
     if(!navigator.onLine)return note('联网后可以更新节目资料')
-    const todo=rows.filter(e=>e.profile===c.profile&&!statsFor(e).date).slice(0,20)
-    if(!todo.length)return note('本页暂无可补充的日期')
-    run('正在核对发布日期',async valid=>{
+    const todo=rows.filter(e=>sourceRows[sourceId(c)]?.includes(e)&&needsInfo(e)).slice(0,20)
+    if(!todo.length)return note('本页资料已更新')
+    run('正在核对本页资料',async valid=>{
       let updated=0
       for(const [i,episode] of todo.entries()){
         if(i)await new Promise(resolve=>setTimeout(resolve,1800))
@@ -573,12 +588,13 @@ function App(){
         catch(err){
           if(!valid())return
           const msg=errorMessage(err)
+          if(restrictedResponse(err))deferSite(c.source||c.site)
           if(/节目或作者与当前栏目不符|分享内容已失效|平台暂未提供节目数据/.test(msg))continue
           note('已补充 '+updated+' 条。'+msg)
           return
         }
         if(!valid())return
-        if(statsFor(episode).date)updated++
+        if(!needsInfo(episode))updated++
       }
       if(valid()){
         note('已补充 '+updated+' 条资料'+(updated<todo.length?'，其余暂未取得':''))
@@ -597,8 +613,14 @@ function App(){
     if(c.owner){updates.start(c);return}
     run('核对栏目更新',async valid=>{
       if((c.source||c.site)==='cctv'){
-        const rows=cctvIndex(originals.find(o=>o.id===c.id)!,await read(artwork[c.id].source))
-        if(valid())applyUpdates(c,rows,rows.length,rows.length<(programs[c.id]?.length||0))
+        const seed=sourceRows[c.id].find(e=>c.id==='user-c-'+e.id)
+        const rows=await broadcast(originals.find(o=>o.id===c.id)!,seed,artwork[c.id]?.source,read)
+        if(!valid())return
+        if(rows)applyUpdates(c,rows,rows.length,rows.length<(programs[c.id]?.length||0))
+        else if(seed){
+          await refreshStats({channel:c,episode:seed},valid)
+          if(valid())note('已核对本集资料，暂未找到对应节目单')
+        }
       }
     })
   }
@@ -644,7 +666,7 @@ function App(){
         {shelf('看见东方之美',['zi','jiang','peng','shanbai','shen','aimee'],'art')}
         {shelf('走近人工智能',['qiuzhi','yi','gong','zhuo','suo','xiao'],'tech')}
       </div>}
-      {page==='detail'&&channel&&<Info key={sourceId(channel)+(route.episode||'')} c={channel} updating={updates.display} switchSite={()=>switchSite(channel)} e={current||lastOf(channel)} episodes={episodes[channel.id]} reference={prefs.references[sourceId(channel)]} favorite={prefs.favorites.includes(channel.id)}
+      {page==='detail'&&channel&&<Info key={sourceId(channel)+(route.episode||'')} c={channel} updating={updates.display} automatic={autoStatus} autoInfo={activeAuto&&!updates.working} switchSite={()=>switchSite(channel)} e={current||lastOf(channel)} episodes={episodes[channel.id]} reference={prefs.references[sourceId(channel)]} favorite={prefs.favorites.includes(channel.id)}
          toggle={()=>toggle(channel)} fill={rows=>fillDates(channel,rows)} details={episode=>showInfo({episode,channel})} download={episode=>download({channel,episode})} play={episode=>play({channel,episode})} jobs={jobs} history={prefs.history} extras={prefs.extras[sourceId(channel)]?.length||0} refresh={album=>refresh(channel,album)} addLink={()=>addLink()} choose={()=>pick(channel)} chosen={prefs.chosen.includes(channel.id)} ageAllowed={visible.includes(channel)}/>}
       {(page==='explore'||page==='search')&&<section className="page">
         <div className="line"><h1>{page==='search'?'搜索':'找片'} <small>{group.length} 个栏目</small></h1>
@@ -659,7 +681,7 @@ function App(){
         {!group.length&&!searchTitles.length&&<Empty icon="search" text="没有找到相符的节目"><button className="link" onClick={()=>{setQuery('');setAge(0);setTopic('all')}}>重置筛选</button></Empty>}
         {page==='search'&&!!searchTitles.length&&<><h2 className="search-title">节目 · {searchTitles.length}</h2><div className="episodes">{searchTitles.slice(0,pageSize).map(s=><button className="ep-main" key={s.episode.id} data-key={'search-'+s.episode.id} onClick={()=>detail(s.channel,s.episode)}><EpisodePic c={s.channel} ep={s.episode}/><div><small><AvailabilityLabel ep={s.episode} local={jobs[s.episode.id]?.state==='done'}/>{s.channel.name} · {siteShort[siteOf(s.channel)]}{partLabel(s.channel,s.episode)}</small><b>{s.episode.title}</b><VideoLine ep={s.episode}/></div></button>)}</div>{searchTitles.length>pageSize&&<button className="link" onClick={()=>setPageSize(pageSize+18)}>加载更多</button>}</>}
       </section>}
-      {page==='saved'&&<section className="page"><div className="line"><h1>我的收藏 <small>{saved.length} 个栏目</small></h1></div>{saved.length?<div className="grid">{saved.map(c=>card(c,'saved'))}</div>:<Empty text="把喜欢的栏目收在这里"><button className="action primary" onClick={()=>go('explore')}>去找片 <ChevronRight/></button></Empty>}</section>}
+      {page==='saved'&&<section className="page"><div className="line"><h1>我的收藏 <small>{saved.length} 个栏目</small></h1></div>{saved.length?<div className="grid">{saved.map(c=>card(c,'saved'))}</div>:<Empty text="把喜欢的栏目收在这里"><ExploreButton go={()=>go('explore')}/></Empty>}</section>}
       {page==='downloads'&&<Downloads list={list} items={fileItems} disk={disk} choose={choose} activate={j=>selections[j.id]?download(selections[j.id]):['running','queued'].includes(j.state)?call('pause',{id:j.id}).then(()=>inspect()).catch(err=>note(errorMessage(err))):note('此文件已移出节目单，可移除离线记录')} remove={remove} play={play} go={()=>go('explore')}/>}
       {page==='manage'&&<Manager channels={channels} counts={counts} episodes={sourceRows} removed={prefs.removed} add={addLink} link={linkSite}
         edit={channel=>setEditing({channel})} discard={discard} restore={restoreChannel} open={(c,other)=>detail(other&&c.peer?sources.all.get(c.peer)||c:c)}/>}
@@ -677,6 +699,8 @@ function App(){
             void accounts.recoverDouyin().then(done=>{if(!done)setPortal({site})})
           }else setPortal({site})
         }} confirm={site=>showModal({title:'退出本机的'+labels[site]+'账号？',body:'将清除知屿中该平台的登录状态，已下载的视频、频道和观看进度都会保留。',confirm:'退出登录',destructive:true,act:()=>{void accounts.logout(site)}})}/>
+        <div className="setting"><div><strong>自动更新作品和资料</strong><small>进入栏目后查找新作品，浏览选集时补充缺少的资料。停留在首页、找片或收藏时分批检查其他栏目。仅更新目录，不下载视频。</small></div>
+          <button className="action glass compact" data-key="auto-update" aria-pressed={prefs.autoUpdate} aria-label="自动更新作品和资料" onClick={()=>persist({autoUpdate:!prefs.autoUpdate})}>{prefs.autoUpdate?'已开启':'已关闭'}</button></div>
         <div className="setting"><div><strong>家庭年龄范围</strong><small>仅显示不高于所选建议年龄的栏目。年龄来自原清单，具体节目请家长把关。</small></div>
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
@@ -694,14 +718,14 @@ function App(){
       {modal.field&&<input ref={input} aria-label="分享链接" placeholder="粘贴抖音或 B 站分享文本、央视网址" required maxLength={2500}/>}
       <div className="hero-actions"><button type="button" className="action glass" data-key="cancel" onClick={back}>取消</button><button className={'action '+(modal.destructive?'danger':'primary')} type="submit" data-key="ok">{modal.confirm}</button></div>
     </form></div>}
-    {videoInfo&&<VideoDetails item={videoInfo} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
+    {videoInfo&&<VideoDetails item={videoInfo} auto={prefs.autoUpdate} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
     {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
       job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
       rateLimited={keepOpen=>{accounts.limitDouyin();if(!keepOpen)back()}}
       connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
       regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}
-    {official&&<ProfilePanel source={official} linked={accounts.linked.douyin&&signed(accounts.states.douyin)} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
+    {official&&<ProfilePanel source={official} linked={linked} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
     {session&&<Player session={session} job={jobs[session.id]} download={()=>download(playingItem.current!)} blocked={!!modal||!!busy} resolve={(mode,q,pos,selected)=>playback(playingItem.current!,mode,q,pos,selected)}
       progress={remember} leave={leave}/>}
     {busy&&<div className="veil busy-bg"><div className="busy"><i/>{busy}<button className="round" aria-label="取消操作" onClick={back}><X/></button></div></div>}

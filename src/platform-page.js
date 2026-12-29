@@ -1,7 +1,7 @@
 // Executed only inside the chosen provider page, without an application bridge.
 // Never read form fields, QR payloads, browser storage or media URLs. Use the
 // player's ordinary, enabled menu entries and return only playback measurements.
-export function inspect({site,video,page,action,position}) {
+export function inspect({site,video,page,action,position,touch}) {
   const bili=site==='bili'
   const root=bili?'https://www.bilibili.com':'https://www.douyin.com'
   const path=location.pathname.replace(/\/$/,'')
@@ -16,17 +16,30 @@ export function inspect({site,video,page,action,position}) {
     return box.width>0&&box.height>0&&box.top<innerHeight&&box.left<innerWidth&&box.bottom>0&&box.right>0&&
       style.display!=='none'&&style.visibility!=='hidden'
   }
-  const find=(selector,test)=>[...document.querySelectorAll(selector)].find(el=>test(el)&&visible(el))
+  // A focused login field can cause a full layout pass for every innerText
+  // read. Do not inspect it or walk the feed while the keyboard is active.
+  const signing=!bili&&!video
+  if(signing&&touch&&action==='inspect'&&document.activeElement?.matches('input,textarea,[contenteditable=true]')&&
+     ![...document.querySelectorAll('iframe[src*="captcha"],[id*="captcha"],[role=alert]')].some(visible))return {state:'form',editing:true}
+  const find=(selector,test,scope=document)=>{
+    if(scope.matches?.(selector)&&test(scope)&&visible(scope))return scope
+    for(const el of scope.querySelectorAll(selector))if(test(el)&&visible(el))return el
+  }
   const label=el=>(el.innerText||'').trim().replace(/\s+/g,' ')
   // The site can keep the QR image and “扫码登录” heading under its error
   // overlay. Inspect only visible text, including toasts after the page content.
-  const visibleText=document.body?.innerText||''
+  const notices='aside,[role=alert],[role=status],[class*="toast"],[class*="Toast"],[class*="message"],[class*="Message"]'
+  const dialog=signing&&find('[id^="login-full-panel"],[role=dialog]',el=>
+    !el.closest('article')&&/扫码登录|验证码登录|密码登录|登录即代表/.test(el.textContent||''))
+  const scope=dialog||document
+  const visibleText=dialog?[dialog.innerText,...[...document.querySelectorAll(notices+',[id*="captcha"],[role=dialog]')]
+    .filter(el=>!dialog.contains(el)&&!el.contains(dialog)&&visible(el)).map(el=>el.innerText)].join(' '):document.body?.innerText||''
   const frameText=video?visibleText.slice(0,1800):visibleText
   if(/安全验证|验证码中间页|请完成下列验证|请完成安全验证|拖动滑块/.test(document.title+' '+frameText))return {state:'verify'}
   if(!video){
     const status=(document.title+' '+visibleText).replace(/\s+/g,'')
     const expired=/二维码(?:已|已经)?(?:失效|过期|超时)|扫码(?:已)?超时/.test(status)
-    const scan=find('.login-scan__qrcode,[class*="qrcode"],[class*="qr-code"],[class*="QRCode"]',el=>el.clientWidth>88)
+    const scan=find('.login-scan__qrcode,[class*="qrcode"],[class*="qr-code"],[class*="QRCode"]',el=>el.clientWidth>88,scope)
     const qr=!!scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText)
     if(!bili){
       // Only select an existing provider tab, on a direct user action. Never
@@ -35,8 +48,8 @@ export function inspect({site,video,page,action,position}) {
       const method=/^(验证码登录|密码登录|短信登录)$/
       const exclude='form,a,input,textarea,select,[type=submit],[form],[disabled],[aria-disabled=true],[aria-hidden=true],[contenteditable],article,[role=article]'
       const hasForm=/验证码登录|密码登录|短信登录|登录即代表/.test(frameText)
-      const candidates=hasForm?[...document.querySelectorAll('button,[role=tab],a,span,div,p,h2,h3,li')].filter(el=>
-        el.childElementCount<3&&method.test(label(el))&&el.getClientRects().length>0&&
+      const candidates=hasForm?[...scope.querySelectorAll('button,[role=tab],a,span,div,p,h2,h3,li')].filter(el=>
+        el.childElementCount<3&&method.test(el.textContent.trim())&&method.test(label(el))&&el.getClientRects().length>0&&
         el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden'):[]
       const available=candidates.filter(el=>!el.closest(exclude)&&!el.querySelector(exclude)&&
         (el.matches('button,[role=tab]')||getComputedStyle(el).cursor==='pointer')&&
@@ -64,7 +77,7 @@ export function inspect({site,video,page,action,position}) {
       // Keep the official form open even if only its QR request was refused.
       if(busy.test(status)){
         const alternatives=candidates.length>0
-        const notice=find('aside,[role=alert],[role=status],[class*="toast"],[class*="Toast"],[class*="message"],[class*="Message"]',
+        const notice=find(notices,
           el=>label(el).length<160&&busy.test(label(el)))
         if(alternatives||notice||status.length<170&&!document.querySelector('video'))return {state:'rateLimited',alternatives,...tabs}
       }
@@ -82,10 +95,10 @@ export function inspect({site,video,page,action,position}) {
         // Check only visibility, dimensions and load completion. Never access
         // image URLs, pixels, canvas contents, or the token in a QR code.
         const graphic=find('img,canvas,svg',el=>{
+          if(el.closest('article,[role=article],[aria-hidden=true],[class*="logo" i],[class*="loading" i]'))return false
           const b=el.getBoundingClientRect()
           if(b.width<90||b.height<90||b.width>460||Math.abs(b.width-b.height)>b.height*.12||
-              el.tagName==='IMG'&&(!el.complete||!el.naturalWidth))return false
-          if(el.closest('article,[role=article],[aria-hidden=true]'))return false
+              el.tagName==='IMG'&&(!el.complete||el.naturalWidth<84||el.naturalHeight<84))return false
           let within=false
           for(let box=el;box&&box!==document.body;box=box.parentElement){
             if(getComputedStyle(box).opacity==='0')return false
@@ -93,8 +106,9 @@ export function inspect({site,video,page,action,position}) {
                 (box===scan||/扫码登录|扫一扫|二维码|抖音扫码/.test(box.innerText||'')))within=true
           }
           return within
-        })
+        },scan||scope)
         if(graphic)return {state:'scan',...methods}
+        if(hasForm)return {state:'form',qrPending:true,...methods}
       }
       if(hasForm)return {state:'form',...tabs}
       if(/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|扫一扫登录/.test(status))return {state:'loading'}
@@ -105,7 +119,7 @@ export function inspect({site,video,page,action,position}) {
       }
       const button=find('button,[role="button"]',loginControl)||find('div,span',el=>{
         // The desktop site may render the header control as nested divs.
-        return el.childElementCount<3&&loginControl(el)
+        return el.childElementCount<3&&el.textContent.trim()==='登录'&&loginControl(el)
       })
       if(!button)return {state:'loading'}
       // Only display the site's login dialog. Never submit a login form.

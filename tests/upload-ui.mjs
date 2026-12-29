@@ -111,7 +111,7 @@ async function testChannel(w,h,mode,migrate){
       await page.reload();await open()
       assert.equal(await key('refresh').innerText(),'继续读取')
       await key('episode-'+bv(5)).locator('img.original[src^="data:image/webp"]').waitFor()
-      assert.ok(await key('episode-'+bv(5)).locator('img.original').evaluate(img=>img.naturalWidth===960))
+      assert.ok(await key('episode-'+bv(5)).locator('img.original').evaluate(async img=>{await img.decode();return img.naturalWidth===960}))
       assert.deepEqual(log,['card','page first'])
       await page.context().setOffline(false)
       await click('refresh')

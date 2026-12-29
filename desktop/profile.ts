@@ -1,7 +1,7 @@
 import {MessageChannelMain,WebContentsView,session} from 'electron'
 import type {BrowserWindow,WebContents,WebPreferences} from 'electron'
 import {loginTitle,loginWindow,showLogin} from './douyin-login.ts'
-import {canUseEdge,closeEdge,isEdge,openEdge,edgeAction,edgeRead} from './douyin-edge.ts'
+import {canUseEdge,closeEdge,isEdge,edgeTask,openEdge,edgeAction,edgeRead} from './douyin-edge.ts'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import path from 'node:path'
@@ -13,17 +13,21 @@ import type {PlatformRequest} from '../src/types.ts'
 
 // External pages never receive the application preload, local media scheme or
 // native bridge. The isolated observer only sees vetted control requests.
-type Panel={view?:WebContentsView;popup?:BrowserWindow;web:WebContents;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;failed?:boolean;rateLimited?:boolean;qrLimit?:ReturnType<typeof douyinQrStage>;top:number;portal?:PlatformRequest;linked?:boolean}
+type Panel={task?:number;view?:WebContentsView;popup?:BrowserWindow;web:WebContents;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;collection?:string;failed?:boolean;rateLimited?:boolean;qrLimit?:ReturnType<typeof douyinQrStage>;top:number;portal?:PlatformRequest;linked?:boolean}
 let active:Panel|undefined
 const ui=(file:string)=>readFileSync(path.join(__dirname,'../ui',file),'utf8')
+export function closeSync(task?:number){
+  const job=active?.task||edgeTask()
+  if(job&&(task===undefined||task===job))closeProfile()
+}
 export function closeProfile(){
   closeEdge()
   const s=active
   active=undefined
   if(!s)return
   if(!s.win.isDestroyed()){
-    if(s.view)s.win.contentView.removeChildView(s.view)
-    s.win.webContents.focus()
+    if(s.view&&!s.task)s.win.contentView.removeChildView(s.view)
+    if(!s.task)s.win.webContents.focus()
   }
   if(s.popup){
     const state=accountSession('douyin')
@@ -40,13 +44,15 @@ export function closeProfile(){
 export function openProfile(win:BrowserWindow,p:Calls['openProfile'][0]){
   const profile=/^user-d-MS4w[\w-]{20,160}$/.test(p.channel)?p.channel.slice(7):JSON.parse(ui('directories.json'))[p.channel]
   if(typeof profile!=='string'||!/^MS4w[\w-]{20,160}$/.test(profile)||p.video&&!/^\d{16,22}$/.test(p.video))throw Error('作品或作者信息无效')
-  const url='https://www.douyin.com/'+(p.video?'video/'+p.video:'user/'+profile)
-  if(p.series&&(!p.video||typeof p.series!=='string'||p.series.length>180))throw Error('合集信息无效')
+  if(p.collection!==undefined&&(!p.task||p.linked||p.video||!p.series||typeof p.collection!=='string'||!/^\d{16,22}$/.test(p.collection)))throw Error('合集地址无效')
+  if(p.series&&(!p.video&&!p.collection||typeof p.series!=='string'||p.series.length>180))throw Error('合集信息无效')
+  const url='https://www.douyin.com/'+(p.collection?'collection/'+p.collection+'/1':p.video?'video/'+p.video:'user/'+profile)
+  if(p.task!==undefined&&(!Number.isSafeInteger(p.task)||p.task<=0||p.video||active&&!active.task||isEdge()&&!edgeTask()))throw Error('正在使用平台页面')
   if(p.linked===true&&canUseEdge(false)){
     if(active)closeProfile()
-    return openEdge({mode:'profile',profile,video:p.video,series:p.series,top:p.top})
+    return openEdge({mode:'profile',profile,video:p.video,series:p.series,top:p.top,task:p.task})
   }
-  return showSite(win,url,{url,profile,video:p.video,series:p.series,top:p.top,linked:p.linked===true})
+  return showSite(win,url,{url,profile,video:p.video,series:p.series,collection:p.collection,top:p.top,linked:p.linked===true,task:p.task})
 }
 export function openPlatform(win:BrowserWindow,p:PlatformRequest){
   const url=platformTarget(p)
@@ -65,7 +71,7 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   const {profile,portal}=p
   const login=!!portal&&!portal.video
   const bounds=panelBounds(win,p.top),width=bounds.width
-  if(active?.url===url&&active.profile===profile&&active.series===p.series&&active.linked===p.linked&&(login||!active.failed)){
+  if(active?.url===url&&active.task===p.task&&active.profile===profile&&active.series===p.series&&active.linked===p.linked&&(login||!active.failed)){
     if(active.popup){
       if(!active.failed)showLogin(active.popup)
       return
@@ -78,7 +84,7 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   const isolated=portal||p.linked?accountSession(portal?.site||'douyin'):isolate(session.fromPartition('profile-'+randomUUID(),{cache:false}))
   const webPreferences:WebPreferences={session:isolated,sandbox:true,contextIsolation:true,nodeIntegration:false,
     ...(portal?{preload:path.join(__dirname,'site-reader.cjs')}:{}),
-    webviewTag:false,devTools:false,webSecurity:true,allowRunningInsecureContent:false,disableDialogs:true}
+    backgroundThrottling:!p.task,webviewTag:false,devTools:false,webSecurity:true,allowRunningInsecureContent:false,disableDialogs:true}
   const popup=login&&portal.site==='douyin'?loginWindow(win,webPreferences):undefined
   const view=popup?undefined:new WebContentsView({webPreferences})
   const web=popup?popup.webContents:view!.webContents
@@ -88,6 +94,14 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
     if(active!==panel)return
     panel.failed=true
     if(popup)loginTitle(popup,{state:'unavailable'})
+  }
+  if(p.task&&!p.linked){
+    // The public index and collection pages are read-only. Do not load
+    // their video feeds. The temporary partition is unique to this task.
+    isolated.webRequest.onBeforeRequest((e,done)=>done({cancel:e.resourceType==='media'||/\.(douyinvod|douyinvideo)\.com$/.test(new URL(e.url).hostname)}))
+    isolated.webRequest.onCompleted({urls:['https://*.douyin.com/*']},e=>{
+      if(active===panel&&e.statusCode===429)panel.rateLimited=true
+    })
   }
   if(popup){
     popup.once('closed',()=>{
@@ -103,11 +117,22 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   }
   web.setWindowOpenHandler(()=>({action:'deny'}))
   web.on('did-navigate',(_event,_url,status)=>{
-    if(active===panel&&popup&&status===429)panel.rateLimited=true
+    if(active===panel&&(popup||p.task)&&status===429)panel.rateLimited=true
   })
+  let entry=''
   const allowed=(raw:string)=>{
     if(portal)return allowPlatform(portal,raw)
-    try{const x=new URL(raw);return !x.username&&!x.password&&x.origin+x.pathname.replace(/\/$/,'')===url}catch{return false}
+    try{
+      const x=new URL(raw)
+      if(x.username||x.password||x.origin!=='https://www.douyin.com')return false
+      const dest=x.origin+x.pathname.replace(/\/$/,'')
+      if(dest===url)return true
+      // A collection normally resolves to its first work. Permit only
+      // this one redirect, then recheck the author AND album in readSeries.
+      if(!p.collection||!/^\/video\/\d{16,22}\/?$/.test(x.pathname))return false
+      if(!entry)entry=dest
+      return dest===entry
+    }catch{return false}
   }
   web.on('will-navigate',(e,u)=>{if(!allowed(u))e.preventDefault()})
   web.on('will-redirect',(e,u,_inPlace,main)=>{if(main&&!allowed(u))e.preventDefault()})
@@ -115,7 +140,7 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   web.on('did-navigate-in-page',(_e,u,main)=>{
     if(!main||allowed(u)||active!==panel)return
     // A login navigation or resize must never silently issue another QR.
-    if(login||Date.now()-lastRestore<10000){
+    if(login||p.task||Date.now()-lastRestore<10000){
       failed();web.stop();web.setAudioMuted(true);view?.setVisible(false);popup?.hide()
       return
     }
@@ -129,8 +154,9 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
     }
   })
   if(view){
-    win.contentView.addChildView(view)
-    view.setBounds(bounds)
+    // A background profile is never added to the window or focus order.
+    if(!p.task)win.contentView.addChildView(view)
+    view.setBounds(p.task?{x:0,y:0,width:1180,height:820}:bounds)
     if(portal)web.setZoomFactor(Math.min(1,width/1060))
   }
   web.setAudioMuted(portal?!portal.video:!p.video||!!p.series)
@@ -182,16 +208,19 @@ export async function platformAction(args:Calls['platformAction'][0]){
   if(popup&&(action==='smsTab'||action==='passwordTab'||action==='login'))showLogin(popup)
   return frame
 }
-export async function readProfile(advance:boolean){
-  if(isEdge())return edgeRead(advance)
+export async function readProfile(advance:boolean,task?:number,collections=false){
+  if((isEdge()?edgeTask():active?.task)!==task)throw Error('栏目页面已切换')
+  if(collections&&!task)throw Error('当前页面不可用')
+  if(isEdge())return edgeRead(advance,collections)
   const s=active
   if(!s||s.portal||s.video&&!s.series)throw Error('请先打开栏目主页')
   const web=s.web
+  if(s.rateLimited)return {status:'blocked',rows:[]}
   if(s.failed||web.isDestroyed())return {status:'failed',rows:[]}
   const waiting={status:'waiting',rows:[]}
-  if(!web.getURL().startsWith(s.url))return waiting
-  const params={site:'douyin',profile:s.profile,pictures:true,advance:advance===true,video:s.video,title:s.series}
-  const reader=s.series?'readSeries':'readAuthor'
+  if(!s.collection&&!web.getURL().startsWith(s.url))return waiting
+  const params={site:'douyin',profile:s.profile,pictures:true,advance:advance===true,video:s.video,title:s.series,album:s.collection}
+  const reader=s.series?'readSeries':collections?'readCollections':'readAuthor'
   const code='(()=>{'+ui('author-reader.js')+'\nreturn ZhiyuRead.'+reader+'('+JSON.stringify(params)+')})()'
   const cards=await web.executeJavaScriptInIsolatedWorld(1004,[{code}])
   if(active!==s||!Array.isArray(cards?.rows))return waiting

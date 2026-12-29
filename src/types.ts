@@ -12,6 +12,7 @@ export interface Channel {
   alias?: string
   owner?: string
   profile?: string
+  album?: string
   site: Site
   source?: Site
   topics: Topic[]
@@ -32,6 +33,8 @@ export interface Episode extends VideoStats {
   series?: string
   number?: number
   listed?: number
+  /** Preceding bundled work in the source directory, for older pages. */
+  after?: string
   exclusive?: boolean
   image?: string
   link?: string
@@ -99,7 +102,10 @@ export interface PlayerRequest {
   site: Site
   media?: Media
 }
+export type Collection={id:string;profile:string;title:string;count:number}
 export interface ProfileCards {
+  canCollect?:boolean
+  collections?:Collection[]
   status:'ok'|'limited'|'blocked'|'unrelated'|'waiting'|'failed'
   name?:string
   total?:number
@@ -110,7 +116,7 @@ export type AccountSite='bili'|'douyin'
 export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
 export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
 export type SiteAction='inspect'|'resize'|'login'|'smsTab'|'passwordTab'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
-export type PlatformFrame={state:'loading'|'login'|'scan'|'confirm'|'receiving'|'cancelled'|'smsRequired'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';manualWindow?:boolean;alternatives?:boolean;qrLimited?:boolean;checkLimited?:boolean;tabs?:{sms:boolean;password:boolean};selected?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
+export type PlatformFrame={editing?:boolean;qrPending?:boolean;qrFailed?:boolean;state:'loading'|'login'|'scan'|'confirm'|'receiving'|'cancelled'|'smsRequired'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';manualWindow?:boolean;alternatives?:boolean;qrLimited?:boolean;checkLimited?:boolean;tabs?:{sms:boolean;password:boolean};selected?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
 export interface Calls {
   openPlatform: [PlatformRequest,void]
   platformAction: [{site:AccountSite;action:SiteAction;position?:number;top?:number},PlatformFrame]
@@ -118,8 +124,9 @@ export interface Calls {
   signOut: [{site:AccountSite},void]
   accountText: [{url:string},string]
   douyinLevels: [WebRequest,WebLevel[]]
-  openProfile: [{channel:string;video?:string;series?:string;top:number;linked?:boolean}, void]
-  readProfile: [{advance:boolean}, ProfileCards]
+  openProfile: [{channel:string;video?:string;series?:string;collection?:string;top:number;linked?:boolean;task?:number}, void]
+  readProfile: [{advance:boolean;task?:number;collections?:boolean}, ProfileCards]
+  closeSync: [{task:number},void]
   closeProfile: [undefined, void]
   storage: [undefined, StoreInfo]
   choose: [undefined, StoreInfo]

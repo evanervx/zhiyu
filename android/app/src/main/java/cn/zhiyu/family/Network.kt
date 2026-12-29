@@ -238,8 +238,7 @@ internal object Network {
             "v.douyin.com" -> if(expand && p.matches(Regex("/[a-zA-Z0-9_-]+/?"))) "douyin" else null
             "api.bilibili.com" -> if(p in listOf("/x/web-interface/view","/x/player/playurl","/x/web-interface/card","/x/v2/medialist/resource/list")) "bili" else null
             "www.iesdouyin.com" -> if(p.matches(Regex("/share/video/[0-9]+/?"))) "douyin" else null
-            "tv.cctv.com" -> if(p.matches(Regex("/[0-9]+/[0-9]+/[0-9]+/VIDE\\w+\\.shtml"))||p in listOf(
-                "/2023/08/25/VIDAgMsTJdZdANqIZkETRzVT230825.shtml","/2022/04/04/VIDACO0Ql6L8Q7t41qzriSTy220404.shtml","/2012/12/15/VIDA1355575000476220.shtml")) "cctv" else null
+            "tv.cctv.com" -> if(p.matches(Regex("""/\d{4}/\d{2}/\d{2}/(?:VIDE\w+|VIDA(?:\d{16}|[A-Za-z0-9]{20}\d{6}))\.shtml"""))) "cctv" else null
             "vdn.apps.cntv.cn" -> if(p=="/api/getHttpVideoInfo.do") "cctv" else null
             else -> if(p.endsWith(".m3u8")) "cctv" else null
         } ?: throw Notice("暂不支持此来源")

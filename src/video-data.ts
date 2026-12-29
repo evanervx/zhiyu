@@ -1,13 +1,14 @@
 import {accessIndex,biliRemoved,isExclusive,unavailable,type Availability} from './access'
 import baseline from './video-info.json'
-import {biliAttribution,biliItem,dyItem,ownerMatches,parseJson,shareItem} from './media'
+import {biliAttribution,biliItem,durationLabel,dyItem,ownerMatches,parseJson,shareItem} from './media'
 import {postID} from './uploads'
 import {biliStats,cctvStats,cleanStats,douyinStats,dayOf} from './statistics'
 import type {VideoStats} from './statistics'
 import type {Episode,Selection} from './types'
 import type {ReadPage} from './media'
-import {read} from './bridge'
-import {cacheExclusive} from './pictures'
+import {call,read} from './bridge'
+import {galleryImages,validThumb} from './listing'
+import {cacheExclusive,rememberPicture} from './pictures'
 
 const bundled=baseline as Record<string,VideoStats>
 const name='zhiyu-metrics-1'
@@ -15,6 +16,14 @@ const recent=new Map<string,VideoStats>()
 const subscribers=new Set<()=>void>()
 const valid=/^(BV[\da-zA-Z]{10}|[0-9]{16,22}|VIDE[a-zA-Z0-9]{10,60})$/
 const max=3500
+function storedStats(id:string,value:VideoStats){
+  const stats=cleanStats(value)
+  // Bilibili chapters share counters, never a duration. Keep length only
+  // for a single Douyin work and ignore missing/placeholder durations.
+  const duration=value?.duration
+  if(/^\d{16,22}$/.test(id)&&typeof duration==='string'&&duration!=='0:00'&&/^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(duration))stats.duration=duration
+  return stats
+}
 const accessKey='zhiyu-post-state-1'
 const access=(()=>{try{return accessIndex(JSON.parse(localStorage.getItem(accessKey)||'[]'))}catch{return accessIndex([])}})()
 let revision=0
@@ -39,7 +48,7 @@ try{
   const stored=JSON.parse(localStorage.getItem(name)||'[]')
   if(Array.isArray(stored))for(const pair of stored.slice(-max)){
     if(!Array.isArray(pair)||typeof pair[0]!=='string'||!valid.test(pair[0]))continue
-    const v=cleanStats(pair[1])
+    const v=storedStats(pair[0],pair[1])
     if(v.measured&&v.measured>=(bundled[pair[0]]?.measured||0))recent.set(pair[0],v)
   }
 }catch{}
@@ -54,22 +63,22 @@ export function snapshot(ep:Episode){
 export function statsFor(ep:Episode) {
   const v=snapshot(ep)
   const own=cleanStats(ep)
-  return {...(v||own),date:v?.date||own.date||dayOf(ep.link)}
+  return {duration:ep.duration,...own,...v,date:v?.date||own.date||dayOf(ep.link)}
 }
 let flush=0
 export function updateStats(rows:Episode[]){
   let changed=false
   for(const row of rows){
     const id=postID(row.id)
-    const stats=cleanStats(row)
+    const stats=storedStats(id,row)
     if(!valid.test(id)||!Object.keys(stats).length)continue
-    if(!stats.date&&!('views' in stats)&&!('likes' in stats)&&!('comments' in stats))continue
+    if(!stats.date&&!stats.duration&&!('views' in stats)&&!('likes' in stats)&&!('comments' in stats))continue
     const prev=snapshot(row)
     const justDate=stats.views===undefined&&stats.likes===undefined&&stats.comments===undefined
-    if(justDate&&prev?.date===stats.date)continue
+    if(justDate&&prev?.date===stats.date&&prev?.measured&&(!stats.duration||stats.duration===prev.duration))continue
     // A profile card may add a publication time without supplying new counters.
     // Keep the original observation time for any totals retained from that card.
-    const next=justDate&&prev?{...prev,date:stats.date}:{...stats,date:stats.date||prev?.date,measured:Math.floor(Date.now()/1000)}
+    const next=justDate&&prev?.measured?{...prev,...stats}:{...prev,...stats,date:stats.date||prev?.date,measured:Math.floor(Date.now()/1000)}
     recent.delete(id)
     recent.set(id,next)
     if(recent.size>max)recent.delete(recent.keys().next().value!)
@@ -85,22 +94,53 @@ function statsFrom(s:Selection,item:Record<string,any>){
   const {channel:c,episode:e}=s
   const id=postID(e.id)
   if(c.owner&&item.bvid===id&&c.owner===(e.collaborator||e.owner)&&biliAttribution(item,e.owner||'',e.collaborator))return biliStats(item)
-  if(c.profile&&String(item.aweme_id)===id&&ownerMatches(c,item.author?.nickname,item.author?.sec_uid))return douyinStats(item)
+  if(c.profile&&String(item.aweme_id)===id&&ownerMatches(c,item.author?.nickname,item.author?.sec_uid))return {...douyinStats(item),...(+item.video?.duration>=1000?{duration:durationLabel(item.video.duration/1000)}:{})}
   throw Error('节目或作者与当前栏目不符，保留原有资料')
 }
-export async function refreshStats(s:Selection,valid:()=>boolean=()=>true){
+// Temporary Douyin URLs stay out of preferences. A thumbnail already
+// restored from the picture store does not require a new detail request.
+const restoredPictures=new Set<string>()
+export function localCover(id:string,available:boolean){
+  if(restoredPictures.has(id)===available)return
+  if(available)restoredPictures.add(id)
+  else restoredPictures.delete(id)
+  subscribers.forEach(fn=>fn())
+}
+export function needsInfo(e:Episode){
+  if(statusFor(e)==='gone')return false
+  const data=statsFor(e)
+  // Collaboration was just verified on the very same detail page. Some
+  // publishers omit counters there. Avoid requesting it again on open.
+  if(e.collaborator&&data.measured&&Date.now()-data.measured*1000<30*60_000)return false
+  return e.profile?(!data.date||!data.duration||data.likes==null||!e.image&&!galleryImages.has(e.id)&&!restoredPictures.has(e.id)):
+    e.owner?(!data.date||data.views==null):!!e.link&&!data.measured
+}
+export async function refreshStats(s:Selection,valid:()=>boolean=()=>true,automatic=false){
   const {channel:c,episode:e}=s
   if(!navigator.onLine)throw Error('离线时显示上次保存的资料')
   let data:VideoStats
-  const get=trackVideo(s,read,false)
+  const get=trackVideo(s,async url=>{
+    const text=await (automatic?call('text',{url}):read(url))
+    if(!valid())throw Error('已暂停')
+    return text
+  },false)
   if(e.link&&(c.source||c.site)==='cctv'&&e.link.endsWith('/'+e.id+'.shtml')&&dayOf(e.link)){
     const html=await get('https://tv.cctv.com/'+e.link)
     data=cctvStats(e.link,html)
   }else if(c.owner||c.profile){
     const id=postID(e.id)
-    data=statsFrom(s,c.owner?await biliItem(id,get):await dyItem(id,get))
+    const item=c.owner?await biliItem(id,get):await dyItem(id,get)
+    data=statsFrom(s,item)
+    if(c.profile&&!e.image&&valid()){
+      const image=item.video?.cover?.url_list?.find?.(validThumb)
+      if(image){
+        galleryImages.set(id,image)
+        void rememberPicture(id,image)
+        subscribers.forEach(fn=>fn())
+      }
+    }
   }else throw Error('暂不支持更新此来源')
-  if(!Object.keys(data).length)throw Error('平台暂未提供节目数据')
+  if(!Object.values(data).some(v=>v!=null))throw Error('平台暂未提供节目数据')
   if(valid())updateStats([{id:e.id,title:e.title,...data}])
 }
 

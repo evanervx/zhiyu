@@ -26,7 +26,9 @@ namespace Zhiyu {
         public double top {get; set;}
         public double position {get; set;}
         public bool advance {get; set;}
+        public bool collections {get; set;}
         public bool linked {get; set;}
+        public long task {get; set;}
     }
 
     internal sealed partial class DouyinWindow : Form {
@@ -48,7 +50,7 @@ namespace Zhiyu {
         int issued, checkedCount;
         CoreWebView2 Core { get { return browser.CoreWebView2; } }
         bool Login { get { return page!=null && page.mode=="login"; } }
-        bool Embedded { get { return page!=null && !Login; } }
+        bool Embedded { get { return page!=null && !Login && page.task==0; } }
         class OwnerRef:IWin32Window {
             public IntPtr Handle {get;private set;}
             internal OwnerRef(long handle){Handle=new IntPtr(handle);}
@@ -223,7 +225,7 @@ namespace Zhiyu {
                 Core.NavigationCompleted+=(s,e)=>{
                     if(page==null || !Allowed(Core.Source) || e.WebErrorStatus==CoreWebView2WebErrorStatus.OperationCanceled)return;
                     loaded=e.IsSuccess;
-                    if(e.HttpStatusCode==429 && Login)limited=true;
+                    if(e.HttpStatusCode==429 && (Login || page.task!=0))limited=true;
                     else if(!loaded)failed=true;
                     Fit();Title();
                 };
@@ -264,6 +266,8 @@ namespace Zhiyu {
         }
         void LoginResponse(object s,CoreWebView2WebResourceResponseReceivedEventArgs e){
             Uri u;
+            if(page!=null&&page.task!=0&&e.Response.StatusCode==429&&Parse(e.Request.Uri,out u)&&
+                (u.Host=="douyin.com"||u.Host.EndsWith(".douyin.com",StringComparison.Ordinal)))limited=true;
             if(!Login || !Parse(e.Request.Uri,out u) ||
                 (u.Host!="douyin.com"&&!u.Host.EndsWith(".douyin.com",StringComparison.Ordinal)))return;
             bool poll=Regex.IsMatch(u.AbsolutePath,@"/(?:check_qrcode|check_qr_code|check_qrconnect|check_qr_connect|qrcode/check|qr_code/check|qrconnect/check)/?\z");
@@ -317,7 +321,7 @@ namespace Zhiyu {
         }
         static bool ValidTop(double ratio){return ratio>0 && ratio<=.8;}
         void Open(Command arg){
-            if(!ValidTop(arg.top))throw new InvalidDataException();
+            if(!ValidTop(arg.top) || arg.task!=0 && (arg.task<0 || arg.mode!="profile" || arg.video!=null))throw new InvalidDataException();
             string url;
             switch(arg.mode){
                 case "login":url=Home;break;
@@ -331,7 +335,7 @@ namespace Zhiyu {
                     url=arg.video==null?Home+"user/"+arg.profile:Home+"video/"+arg.video;break;
                 default:throw new InvalidDataException();
             }
-            if(page!=null && url==target && page.mode==arg.mode && page.series==arg.series && page.profile==arg.profile){
+            if(page!=null && url==target && page.mode==arg.mode && page.task==arg.task && page.series==arg.series && page.profile==arg.profile){
                 page.top=arg.top;
                 if(Login)ShowLogin();else Align();
                 return;
@@ -357,6 +361,9 @@ namespace Zhiyu {
                 Bounds=new Rectangle(area.Left+(area.Width-w)/2,area.Top+(area.Height-h)/2,w,h);
                 Title();
                 ShowLogin();
+            }else if(arg.task!=0){
+                Hide();
+                ClientSize=new Size(1180,820);
             }else Align();
             Fit();
             Core.Navigate(url);
@@ -423,6 +430,7 @@ namespace Zhiyu {
             bool read=arg.op=="read";
             if(page==null || Login || read!=(page.mode=="profile"))throw new InvalidDataException();
             if(read && page.video!=null && page.series==null)throw new InvalidDataException();
+            if(read && limited)return new {status="blocked",rows=new object[0]};
             if(failed){
                 if(read)return new {status="failed",rows=new object[0]};
                 return new {state="unavailable"};
@@ -430,7 +438,7 @@ namespace Zhiyu {
             if(!loaded || !Allowed(Core.Source))return null;
             string js;
             if(read){
-                string op=page.series==null?"readAuthor":"readSeries";
+                string op=page.series!=null?"readSeries":arg.collections && page.task!=0?"readCollections":"readAuthor";
                 var args=new{site="douyin",profile=page.profile,pictures=true,advance=arg.advance,video=page.video,title=page.series};
                 js=Reader("author-reader.js")+"\nreturn ZhiyuRead."+op+"("+json.Serialize(args)+")";
             }else{

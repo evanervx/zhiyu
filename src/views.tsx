@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState, useMemo, useSyncExternalStore } from 'react'
 import {Home, WifiOff, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
-  ListVideo, Check, Download, Pause, ArrowUpRight, BookmarkCheck, HardDrive, Usb, RefreshCw,
+  ListVideo, Check, Download, Pause, BookmarkCheck, HardDrive, Usb, RefreshCw,
   Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film, Ellipsis} from 'lucide-react'
-import {AvailabilityLabel,PageStats,VideoLine,useAvailability} from './video-details'
+import {AvailabilityLabel,PageStats,VideoLine,useAvailability,useStats} from './video-details'
 import {target} from './bridge'
-import {accessRevision,statusFor,subscribeStats} from './video-data'
+import {accessRevision,localCover,statusFor,subscribeStats} from './video-data'
 import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs,channels} from './catalog'
 import type {UploadDisplay} from './use-uploads'
 import {postCount} from './uploads'
@@ -37,12 +37,15 @@ export function Header({page,go,back,pending,offline}:{page:Page;go:(p:Page)=>vo
 export function Empty({icon='saved',text,children}:{icon?:string;text:string;children?:React.ReactNode}){
   return <div className="empty">{icon==='saved'?<Bookmark/>:icon==='offline'?<CloudOff/>:icon==='search'?<Search/>:icon==='film'?<Film/>:<Download/>}<h3>{text}</h3>{children}</div>
 }
+export function ExploreButton({go}:{go:Action}){
+  return <button className="action primary explore-action" onClick={go}><span>去找片</span><ChevronRight aria-hidden="true"/></button>
+}
 function Like({on,toggle}:{on:boolean;toggle:Action}){
   return <button className={'circle '+(on?'gold':'')} data-key="heart" aria-label={on?'取消收藏':'收藏栏目'} aria-pressed={on} onClick={toggle}>{on?<BookmarkCheck fill="currentColor"/>:<Bookmark/>}</button>
 }
 export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boolean}){
   const info=artwork[id]
-  const original=ep&&ep.id!==info?.post?thumb(ep):art(id)
+  const original=useSyncExternalStore(subscribeStats,()=>ep&&ep.id!==info?.post?thumb(ep):art(id))
   const exclusive=useAvailability(ep)==='power'||!!ep?.exclusive
   const [failed,fail]=useState('')
   const [narrow,setNarrow]=useState(false)
@@ -53,7 +56,11 @@ export function Original({id,ep,large=false}:{id:string;ep?:Episode;large?:boole
   useEffect(()=>{
     if(!ep||original?.startsWith('covers/')||!exclusive&&original&&navigator.onLine&&failed!==original)return
     let active=true
-    storedPicture(ep.id,exclusive).then(src=>{if(active&&src)setSaved({id:ep.id,src})})
+    storedPicture(ep.id,exclusive).then(src=>{
+      if(!active)return
+      if(ep.profile&&!ep.image)localCover(ep.id,!!src)
+      if(src)setSaved({id:ep.id,src})
+    })
     return ()=>{active=false}
   },[ep?.id,failed,original,exclusive])
   const scaled=image&&!large&&/^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\//.test(image)?image+'@480w.webp':image
@@ -99,6 +106,7 @@ export interface MainProps {
 }
 export function Hero({item,progress,play,favorite,toggle,available,open,slide,index,count}:MainProps & {open:Action;slide:(n:number)=>void;index:number;count:number}){
   const {channel:c,episode:e}=item
+  const duration=useStats(e).duration
   const original=channels.find(item=>item.id===c.id)
   const copy=original?.name===c.name&&original.desc===c.desc&&programs[c.id]?.[0]?.id===e.id?featuredCopy[c.id]:undefined
   return <section className="hero">
@@ -106,7 +114,7 @@ export function Hero({item,progress,play,favorite,toggle,available,open,slide,in
     <div className="hero-body">
       <div className="kicker"><i/>{topics[c.topics[0]]}</div>
       <h1 className={(copy?.title||c.name).length>8?'long':''}>{copy?.title||c.name}</h1>
-      <p className="metadata">{copy&&copy.title!==c.name&&<><span>{c.name}</span><i/></>}<span data-sources={siteOf(c)}>{sourceText(c)}</span>{(available?.state==='done'||progress||e.duration)&&<><i/><span>{available?.state==='done'?'已下载':progress?'看到 '+formatTime(progress.pos):e.duration}</span></>}<i/><span>{c.age}+</span></p>
+      <p className="metadata">{copy&&copy.title!==c.name&&<><span>{c.name}</span><i/></>}<span data-sources={siteOf(c)}>{sourceText(c)}</span>{(available?.state==='done'||progress||duration)&&<><i/><span>{available?.state==='done'?'已下载':progress?'看到 '+formatTime(progress.pos):duration}</span></>}<i/><span>{c.age}+</span></p>
       <p className="intro">{progress?e.title:copy?.subtitle||c.desc}</p>
       <div className="hero-actions">
         <PlayButton play={play} pos={progress?.pos} offline={available?.state==='done'}/>
@@ -167,9 +175,10 @@ export function partLabel(c:Channel,ep:Episode){
   return c.owner&&ep.number?' · P'+ep.number:''
 }
 export function EpisodePic({c,ep}:{c:Channel;ep:Episode}){
+  const duration=useStats(ep).duration
   return <div className="thumb">
     <Original id={c.id} ep={ep}/>
-    {ep.duration&&<span className="stamp">{ep.duration}</span>}
+    {duration&&<span className="stamp">{duration}</span>}
   </div>
 }
 export const jobLabel=(job?:Job)=>!job?'下载到'+(tv?' U 盘':'本机'):({
@@ -214,8 +223,8 @@ function ScanLine({task}:{task:UploadDisplay}){
     {!task.active&&task.pages>0&&<button className="link" data-key="restart-scan" onClick={task.restart}>从头读取</button>}
   </div>
 }
-export function Info({c,e:initial,episodes,reference,updating,switchSite,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
-  c:Channel;e?:Episode;episodes:Episode[];reference?:number;updating?:UploadDisplay;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
+export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo,switchSite,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
+  c:Channel;e?:Episode;episodes:Episode[];reference?:number;updating?:UploadDisplay;automatic:string;autoInfo:boolean;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
   download:(ep:Episode)=>void;details:(ep:Episode)=>void;fill:(rows:Episode[])=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
   history:Record<string,Progress>;choose:Action;chosen:boolean;ageAllowed:boolean
 }){
@@ -328,7 +337,7 @@ export function Info({c,e:initial,episodes,reference,updating,switchSite,favorit
             <StatusIcon job={job}/>{jobLabel(job)}{job?.state==='running'&&transferPercent(job)!==undefined?' '+transferPercent(job)+'%':''}
           </button>}
           <Like on={favorite} toggle={toggle}/>{selector}
-        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||updating?.label||'还没有作品'}</span>{ageAllowed&&!c.pending&&<>{(c.owner||c.profile)&&<button className="action primary" data-key="refresh" onClick={updating?.toggle||(()=>refresh())}>{updateIcon}{updateLabel}</button>}<button className="action glass" onClick={addLink}><Link2/>添加节目</button></>}<Like on={favorite} toggle={toggle}/>{selector}</div>}
+        </div></>:<div className="hero-actions"><span className="unavailable">{!ageAllowed?'超出当前年龄设置':c.pending||updating?.label||automatic||'还没有作品'}</span>{ageAllowed&&!c.pending&&<>{(c.owner||c.profile)&&<button className="action primary" data-key="refresh" onClick={updating?.toggle||(()=>refresh())}>{updateIcon}{updateLabel}</button>}<button className="action glass" onClick={addLink}><Link2/>添加节目</button></>}<Like on={favorite} toggle={toggle}/>{selector}</div>}
       </div>
     </section>
     {e&&ageAllowed?<section className="listing">
@@ -336,7 +345,7 @@ export function Info({c,e:initial,episodes,reference,updating,switchSite,favorit
         <h2>选集</h2>
         <div className="toolbar minor">
           <button data-key="pick" className={'link '+(chosen?'gold':'')} onClick={choose}><Star fill={chosen?'currentColor':'none'}/>{chosen?'已精选':'加入精选'}</button>
-          {(site!=='cctv'||artwork[c.id])&&<button className="link" data-key="refresh" onClick={updating?.toggle||(()=>refresh(album))}>{updateIcon}{updateLabel}</button>}
+          <button className="link" data-key="refresh" onClick={updating?.toggle||(()=>refresh(album))}>{updateIcon}{updateLabel}</button>
           <button className="link" data-key="add" onClick={addLink}><Link2/>添加节目</button>
         </div>
       </div>
@@ -349,9 +358,10 @@ export function Info({c,e:initial,episodes,reference,updating,switchSite,favorit
         <button className="link" data-key="channel-search" onClick={searchToggle} aria-expanded={searching}>{searching?<><X/>关闭</>:<><Search/>搜本栏</>}</button>
       </div>
       {updating&&<ScanLine task={updating}/>}
+      {automatic&&<div className="scan-line" role="status"><span>{automatic}</span></div>}
       {explain&&<p className="explain">{site==='cctv'?'按央视公开节目单收录，按集计数。':
         c.owner?'主页统计来自作者资料。已收录包括本人发布和创作名单中核实的合作投稿。多分集投稿只计一次。平台没有返回、未通过筛选或无法核实的投稿不计入新增。上次收录的节目会保留。':
-        '主页作品数可能包含图文和登录后可见的内容。点「更新作品」可在应用内补充主页作品。选中某个合集后，点「更新合集」可补充该合集的分集。'} 播放和下载以平台当次开放的权限为准。</p>}
+        '主页作品数可能包含图文和登录后可见的内容。进入栏目后会自动翻页，并核对作者公开的合集。可在设置中关闭自动更新。点「更新作品」可手动查看主页。选中某个合集后，点「更新合集」可补充该合集的分集。'} 播放和下载以平台当次开放的权限为准。</p>}
       {searching&&<label className="input channel-input"><Search/><input type="search" data-key="channel-input" aria-label="搜本栏" placeholder={'搜索'+c.name+'的节目或合集'} value={filter} maxLength={80}
         onClick={()=>tv&&window.ZhiyuAndroid?.keyboard?.()} onKeyDown={event=>{if(event.key==='Enter'&&shown[0]){event.preventDefault();focusKey('episode-'+shown[0].id)?.scrollIntoView({block:'nearest'})}}}
         onChange={event=>{setFilter(event.target.value);change(0)}}/><small>{shown.length} 集</small></label>}
@@ -373,7 +383,7 @@ export function Info({c,e:initial,episodes,reference,updating,switchSite,favorit
         <button className="round" disabled={batch>=pages-1} data-key="next" aria-label="下一页" onClick={()=>turn(batch+1)}><ChevronRight/></button>
       </div>}
       {!shown.length&&<Empty icon="search" text="本栏没有匹配的节目"/>}
-      {site==='douyin'&&<PageStats rows={pageRows} fill={fill}/>}
+      <PageStats channel={c} rows={pageRows} auto={autoInfo} fill={fill}/>
       <div className="episodes">
         {pageRows.map((ep,i)=>{
           const j=jobs[ep.id], progress=history[ep.id]
@@ -410,7 +420,7 @@ export function Downloads({list,items,disk,choose,activate,remove,play,go}:{
     <div className="disk">{tv?<Usb/>:<HardDrive/>}<div><strong>{tv?disk?.writable?disk.label:'暂未选择 U 盘':'本机存储'}</strong><small>{tv&&!disk?.writable?'仅将视频保存到可写的 U 盘，在线播放不受影响':disk?.free!==undefined&&disk.free>=0?'可用 '+metric(disk.free):'下载后可离线观看'}</small></div>
       {disk?.canChoose&&<button data-key="choose" className="glass action" onClick={choose}>{disk.writable?'更换 U 盘':'选择 U 盘'}</button>}</div>
     <div className="chips">{['全部','已下载','下载中','需处理'].map(k=><button key={k} data-key={'filter-'+k} className={filter===k?'active':''} onClick={()=>set(k)}>{k}</button>)}</div>
-    {!rows.length?<Empty icon="get" text={!jobs.length?'还没有下载节目':'这里暂时是空的'}>{!jobs.length&&<button className="action primary" onClick={go}>去找片 <ArrowUpRight/></button>}</Empty>:
+    {!rows.length?<Empty icon="get" text={!jobs.length?'还没有下载节目':'这里暂时是空的'}>{!jobs.length&&<ExploreButton go={go}/>}</Empty>:
       <div className="downloads">{rows.map(j=>{
         const {channel:c,episode:e}=items[j.id]
         const done=j.state==='done'

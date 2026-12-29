@@ -30,6 +30,8 @@ class MainActivity:Activity(){
     private val levels=DouyinLevels(this)
     private val origin="appassets.androidplatform.net"
     private var ready=false
+    private var started=false
+    private val pageMethods=setOf("openProfile","readProfile","closeProfile","closeSync","openPlatform","platformAction")
     private val home by lazy { "https://"+origin+"/index.html" }
     private fun runJS(script:String){
         if(::web.isInitialized&&!isDestroyed)web.post{if(!isDestroyed)web.evaluateJavascript(script,null)}
@@ -201,6 +203,29 @@ class MainActivity:Activity(){
         }
         @JavascriptInterface fun invoke(id:String,method:String,args:String){
             if(id.length>14 || args.length>1500000 || isDestroyed)return
+            // WebView lifecycle calls must keep their original order. They
+            // must not queue behind cover reads, downloads or account probes.
+            if(method in pageMethods){
+                if(args.length>8192){answer(id,"页面参数无效",false);return}
+                runOnUiThread{
+                    if(isDestroyed||isFinishing)return@runOnUiThread
+                    try{
+                        val p=JSONObject(args)
+                        if(method=="openProfile"&&p.has("task"))requireUser(started,"已暂停")
+                        if(method=="openPlatform"||method=="openProfile"&&!p.has("task"))levels.cancel()
+                        val panel=official?:OfficialPage(this@MainActivity,web).also{official=it}
+                        when(method){
+                            "openProfile" -> {panel.open(p);answer(id)}
+                            "openPlatform" -> {panel.openPlatform(p);answer(id)}
+                            "platformAction" -> panel.act(p){answer(id,it)}
+                            "closeProfile" -> {panel.close();answer(id)}
+                            "closeSync" -> {panel.closeSync(p.getLong("task"));answer(id)}
+                            else -> panel.read(p.optBoolean("advance"),p.optLong("task",0L),p.optBoolean("collections")){answer(id,it)}
+                        }
+                    }catch(e:Exception){answer(id,e.messageForUser(),false)}
+                }
+                return
+            }
             io.execute{
                 try{
                     val c=this@MainActivity
@@ -208,7 +233,7 @@ class MainActivity:Activity(){
                     val result:Any?=when(method){
                         "text","expand" -> Network.text(p.getString("url"),method=="expand")
                         "douyinLevels" -> {
-                            runOnUiThread{levels.read(p){answer(id,it)}}
+                            runOnUiThread{official?.closeSync();levels.read(p){answer(id,it)}}
                             return@execute
                         }
                         "accountState","accountText","signOut" -> {
@@ -228,23 +253,6 @@ class MainActivity:Activity(){
                                                 else answer(id,PlatformAccounts.state(manager,site,p.optBoolean("verify")))
                                             }catch(e:Exception){answer(id,e.messageForUser(),false)}
                                         }
-                                    }
-                                }catch(e:Exception){answer(id,e.messageForUser(),false)}
-                            }
-                            return@execute
-                        }
-                        "openProfile","readProfile","closeProfile","openPlatform","platformAction" -> {
-                            runOnUiThread{
-                                if(isDestroyed||isFinishing)return@runOnUiThread
-                                try{
-                                    if(method=="openPlatform"||method=="openProfile")levels.cancel()
-                                    val panel=official?:OfficialPage(c,web).also{official=it}
-                                    when(method){
-                                        "openProfile" -> {panel.open(p);answer(id)}
-                                        "openPlatform" -> {panel.openPlatform(p);answer(id)}
-                                        "platformAction" -> panel.act(p){answer(id,it)}
-                                        "closeProfile" -> {panel.close();answer(id)}
-                                        else -> panel.read(p.optBoolean("advance")){answer(id,it)}
                                     }
                                 }catch(e:Exception){answer(id,e.messageForUser(),false)}
                             }
@@ -317,6 +325,8 @@ class MainActivity:Activity(){
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)display()}
     override fun onBackPressed(){if(ready)event("back")else finish()}
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
+    override fun onStart(){super.onStart();started=true}
+    override fun onStop(){started=false;official?.closeSync();super.onStop()}
     override fun onDestroy(){
         playerReply=null;activeId=null;downloadRequest=0
         levels.cancel();official?.close();io.shutdownNow()

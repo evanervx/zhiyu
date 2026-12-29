@@ -33,6 +33,7 @@ function official(url: string, site: Site) {
 export async function biliItem(id:string, read: ReadPage) {
   if(!/^BV[\da-zA-Z]{10}$/.test(id))throw Error('无效的 BV 号')
   const item=parseJson(await read('https://api.bilibili.com/x/web-interface/view?bvid='+id))
+  if([-352,-412,-509,429].includes(item.code))throw Error('平台要求验证或限制访问')
   if(biliRemoved(item,id))throw Error(unavailable)
   const d=item.data
   if(item.code!==0 || !d || d.bvid!==id || !d.cid)throw Error('暂时未能取得这条视频的资料')

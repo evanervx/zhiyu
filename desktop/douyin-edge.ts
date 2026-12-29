@@ -8,10 +8,10 @@ import {createInterface} from 'node:readline'
 import type {AccountState,Calls,PlatformFrame,ProfileCards} from '../src/types.ts'
 import {validThumb} from '../src/listing.ts'
 
-type WindowRequest={mode:'login'|'video'|'profile';top:number;video?:string;profile?:string;series?:string}
-type Wire={op:string;video?:string;profile?:string;linked?:boolean;action?:string;position?:number;top?:number;advance?:boolean}
+type WindowRequest={task?:number;mode:'login'|'video'|'profile';top:number;video?:string;profile?:string;series?:string}
+type Wire={op:string;video?:string;profile?:string;linked?:boolean;action?:string;position?:number;top?:number;advance?:boolean;collections?:boolean}
 type Request={resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}
-type Popup={id:number;opened?:boolean;mode:WindowRequest['mode'];identity:string;profile?:string;series?:string}
+type Popup={task?:number;id:number;opened?:boolean;mode:WindowRequest['mode'];identity:string;profile?:string;series?:string}
 type Host={proc:ChildProcessWithoutNullStreams;requests:Map<number,Request>;ready:Promise<void>;idle?:NodeJS.Timeout}
 const offline=process.argv.includes('--zhiyu-qa-hidden')
 const fixture=offline&&process.argv.includes('--zhiyu-qa-edge')
@@ -25,7 +25,9 @@ function error(){return Error('抖音窗口暂时无法打开，请检查 Edge W
 function gone(){return Error('抖音窗口已关闭')}
 function main(){if(!win||win.isDestroyed()||quitting)throw gone();return win}
 function back(){
+  const quiet=active?.task
   active=undefined
+  if(quiet)return
   if(win&&!win.isDestroyed()&&!quitting)win.webContents.send('source-back')
 }
 function stop(h:Host,notify:boolean){
@@ -124,6 +126,7 @@ export async function edgeLevels(p:Calls['douyinLevels'][0]){
   return !loggingOut&&generation===epoch&&!active?result:[]
 }
 export function isEdge(){return !!active}
+export function edgeTask(){return active?.task}
 export function closeEdge(){
   if(!active)return
   active=undefined
@@ -154,7 +157,7 @@ export async function clearEdge(){
 }
 export async function openEdge(info:WindowRequest){
   if(loggingOut||!enabled||!Number.isFinite(info.top)||info.top<=0||info.top>.8)throw gone()
-  const identity=JSON.stringify([info.mode,info.video,info.profile,info.series])
+  const identity=JSON.stringify([info.mode,info.video,info.profile,info.series,info.task])
   if(active?.identity===identity){
     if(info.mode==='login')await send({op:'action',action:'show'})
     else if(info.mode==='video')await send({op:'action',action:'resize',top:info.top})
@@ -162,7 +165,7 @@ export async function openEdge(info:WindowRequest){
     return
   }
   closeEdge()
-  const current:Popup={mode:info.mode,id:++seq,identity,profile:info.profile,series:info.series}
+  const current:Popup={task:info.task,mode:info.mode,id:++seq,identity,profile:info.profile,series:info.series}
   active=current
   try{
     const ok=await send({op:'open',...info},current.id)
@@ -191,10 +194,10 @@ export async function edgeAction(args:Calls['platformAction'][0]):Promise<Platfo
   if(r.quality==='requested'||r.quality==='current'||r.quality==='locked'||r.quality==='unknown')f.quality=r.quality
   return f
 }
-export async function edgeRead(advance:boolean):Promise<ProfileCards>{
+export async function edgeRead(advance:boolean,collections=false):Promise<ProfileCards>{
   const current=active
   if(current?.mode!=='profile')throw gone()
-  const data=await send({op:'read',advance:advance===true}) as ProfileCards|undefined
+  const data=await send({op:'read',advance:advance===true,collections}) as ProfileCards|undefined
   if(active!==current||!Array.isArray(data?.rows))return {status:'waiting',rows:[]}
   const {status,more,total}=data
   if(!['ok','limited','blocked','unrelated','waiting','failed'].includes(status))return {status:'failed',rows:[]}
@@ -211,5 +214,9 @@ export async function edgeRead(advance:boolean):Promise<ProfileCards>{
     }
     rows.push(out)
   }
-  return {status,rows,more:more===true,total:typeof total==='number'&&Number.isSafeInteger(total)&&total>0?total:undefined}
+  const albums=collections&&Array.isArray(data.collections)?data.collections.slice(0,200).filter(a=>
+    a&&a.profile===current.profile&&typeof a.id==='string'&&/^\d{16,22}$/.test(a.id)&&
+    typeof a.title==='string'&&a.title.length<=120&&Number.isSafeInteger(a.count)&&a.count>0&&a.count<=50000
+  ).map(({id,profile,title,count})=>({id,profile,title,count})):undefined
+  return {status,rows,collections:albums,canCollect:data.canCollect===true,more:more===true,total:typeof total==='number'&&Number.isSafeInteger(total)&&total>0?total:undefined}
 }

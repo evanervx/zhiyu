@@ -8,7 +8,7 @@ import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
 import {accountState,accountText,douyinLevels,signOut} from './accounts.ts'
 import {bindEdge} from './douyin-edge.ts'
-import {openPlatform,platformAction,openProfile,readProfile,closeProfile} from './profile.ts'
+import {openPlatform,platformAction,openProfile,readProfile,closeProfile,closeSync} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
 import type { Media, PlayerRequest } from '../src/types.ts'
 
@@ -162,12 +162,13 @@ app.whenReady().then(()=>{
       switch(method) {
         case 'accountState': return await accountState(p.site,p.verify===true)
         case 'accountText': return await accountText(p.url)
-        case 'douyinLevels': return await douyinLevels(p)
+        case 'douyinLevels': closeSync();return await douyinLevels(p)
         case 'signOut': closeProfile();return await signOut(p.site)
         case 'openPlatform': return await openPlatform(windowRef!,p)
         case 'platformAction': return await platformAction(p)
         case 'openProfile': return await openProfile(windowRef!,p)
-        case 'readProfile': return await readProfile(p.advance)
+        case 'readProfile': return await readProfile(p.advance,p.task,p.collections===true)
+        case 'closeSync': if(Number.isSafeInteger(p.task))closeSync(p.task);return
         case 'closeProfile': return closeProfile()
         case 'jobs': return library.list()
         case 'transferProgress': return library.progress()

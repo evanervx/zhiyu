@@ -11,7 +11,8 @@ async function sweep(target,sizes,legacy=false){
   const key=k=>p.locator('[data-key="'+k+'"]')
   const label=target+(legacy?' limited CSS':'')
   try{
-    if(legacy){
+    async function limitedCSS(){
+      if(!legacy)return
       // Simulate missing inset, clamp and flex gap. Preserve grid gaps.
       await p.evaluate(css=>{
         document.querySelector('link[rel=stylesheet]').remove()
@@ -29,6 +30,7 @@ async function sweep(target,sizes,legacy=false){
         removeClamp(style.sheet.cssRules)
       },readFileSync('dist/ui/app.css','utf8'))
     }
+    await limitedCSS()
     async function measure(name){
       for(const [width,height] of sizes){
         await p.setViewportSize({width,height})
@@ -73,6 +75,36 @@ async function sweep(target,sizes,legacy=false){
               report(!overlaps(cover,rect(card.querySelector('.byline'))),'card overlap')
             }
           }
+          if(['home','continue','explore','saved'].includes(name)){
+            const containers=[...document.querySelectorAll('.rack,.grid')]
+            report(containers.length>0,'missing shelves')
+            for(const row of containers){
+              const cards=[...row.querySelectorAll('.card')]
+              const w=cards[0]?.clientWidth
+              const needs=row.classList.contains('grid')?Number(getComputedStyle(row).getPropertyValue('--cols')):
+                phone?2.07:target==='mobile'&&innerWidth<1600?3:target==='windows'&&innerWidth<=900?3:4
+              report(w>row.clientWidth/needs*.86,'small cover '+row.className)
+              for(const [i,card] of cards.entries()){
+                const pic=card.querySelector('.thumb'),line=card.querySelector('.byline')
+                report(Math.abs(card.clientWidth-w)<=1&&Math.abs(pic.clientWidth-w)<=1,'irregular size')
+                report(Math.abs(pic.clientHeight-w*9/16)<2,'wrong aspect')
+                report(line.clientWidth<=w+1&&inside(rect(line),rect(card))&&inside(rect(pic),rect(card)),'overflow outside tile')
+                report(!overlaps(rect(pic),rect(line)),'cover over label')
+                if(i)report(!overlaps(rect(pic),rect(cards[i-1])),'adjacent covers overlap')
+                const img=pic.querySelector('.original')
+                if(img)report(Math.abs(img.clientWidth-pic.clientWidth)<2&&Math.abs(img.clientHeight-pic.clientHeight)<2,'image box mismatch')
+              }
+            }
+            if(name==='continue')report(document.querySelectorAll('.home-first [data-key^="resume-"]').length>=3,'missing resume examples')
+          }
+          if(name.startsWith('empty-')){
+            const box=rect('.empty'),symbol=rect('.empty>svg'),title=rect('.empty>h3'),button=rect('.empty .explore-action')
+            const text=rect('.explore-action span'),arrow=rect('.explore-action svg')
+            report(button&&Math.abs((box.left+box.right-button.left-button.right)/2)<2,'button off center')
+            report(title.top-symbol.bottom>=9&&button.top-title.bottom>=9,'empty card spacing')
+            report(inside(text,button)&&inside(arrow,button)&&arrow.left-text.right>=3,'arrow spacing')
+            report(Math.abs((text.top+text.bottom-arrow.top-arrow.bottom)/2)<1.75&&Math.abs((text.left+arrow.right-button.left-button.right)/2)<1.75,'button icon alignment')
+          }
           if(name==='episodes'){
             for(const el of document.querySelectorAll('.page-turn .chips,.series-row .chips')){
               report(inside(rect(el.querySelector('button.active')),rect(el)),'selected range clipped after rotation')
@@ -104,6 +136,33 @@ async function sweep(target,sizes,legacy=false){
     }
     if(target==='mobile')await p.evaluate(()=>window.dispatchEvent(new Event('offline')))
     await measure('home')
+    for(const tab of ['saved','downloads']){
+      await key('nav-'+tab).click()
+      await p.locator('.empty .explore-action').waitFor()
+      await measure('empty-'+tab)
+      await p.locator('.empty .explore-action').click()
+      await key('grid-historylab').waitFor()
+    }
+    await measure('explore')
+    const programs=JSON.parse(readFileSync('src/programs.json','utf8'))
+    const ids=['ming','qiuzhi','langhua','historylab','yong'].map(id=>
+      programs[id].filter(e=>e.image).sort((a,b)=>b.title.length-a.title.length)[0]?.id||programs[id][0].id)
+    await p.evaluate(ids=>{
+      const current=JSON.parse(localStorage.zhiyu1)
+      current.favorites=['historylab','langhua','yong']
+      current.history=Object.fromEntries(ids.map((id,i)=>[id,{pos:12,duration:100,time:200-i}]))
+      current.autoUpdate=false
+      localStorage.zhiyu1=JSON.stringify(current)
+    },ids)
+    await p.reload()
+    await key('resume-'+ids[0]).waitFor()
+    await limitedCSS()
+    if(target==='mobile')await p.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await measure('continue')
+    await key('nav-saved').click()
+    await p.locator('.grid .card').first().waitFor()
+    assert.equal(await p.locator('.grid .card').count(),3)
+    await measure('saved')
     await key('nav-explore').click()
     const first=p.locator('.grid .card').filter({hasText:'稚嫩的魔法师'}).first()
     await first.click()
@@ -136,7 +195,7 @@ async function sweep(target,sizes,legacy=false){
     await key('manage-channels').click()
     await p.locator('.channel-list').waitFor()
     await measure('manage')
-    console.log('Measured',label,sizes.length,'viewports x 5 pages')
+    console.log('Measured',label,sizes.length,'viewports x 10 screens')
   }finally{await p.close()}
 }
 try{

@@ -20,7 +20,7 @@ export function ProfilePanel({source,existing,close,apply,linked}:{
   const [problem,showRetry]=useState(false)
   const [revision,reload]=useState(0)
   const [limited,limit]=useState(false)
-  const next=useRef(false)
+  const next=useRef(reading)
   const rows=useRef(new Map<string,Episode>())
   const total=useRef<number|undefined>(undefined)
   useLayoutEffect(()=>{
@@ -54,7 +54,7 @@ export function ProfilePanel({source,existing,close,apply,linked}:{
           clearLoad()
           showRetry(true)
           notify(page.status==='blocked'?'平台需要验证，已暂停读取':'作者或合集与当前栏目不符')
-          next.current=false
+          next.current=false;advance(false);return
         }else if(page.status==='waiting'){
           if(++tries>10)notify('暂未读到作品，请检查平台提示')
           if(tries>45){next.current=false;advance(false);showRetry(true);return}
@@ -107,7 +107,7 @@ export function ProfilePanel({source,existing,close,apply,linked}:{
         <button className="action glass compact" data-key="source-close" onClick={close}><X/>返回</button>
         {reading&&<>
           {problem?<button className="action glass compact" data-key="source-retry" onClick={async()=>{
-            showRetry(false);next.current=false;advance(false);notify('正在重新打开页面…')
+            showRetry(false);next.current=true;advance(true);notify('正在重新打开页面…')
             await call('closeProfile').catch(()=>{})
             reload(v=>v+1)
           }}>重试</button>:!limited&&<button className="action glass compact" data-key="source-next" disabled={!canRead}

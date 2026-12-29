@@ -40,6 +40,29 @@ namespace Zhiyu {
                     result=html+@"<title>离线作者的抖音</title><body>"+(linked?
                         @"作品 1 <div data-e2e='user-post-list'><a href='/video/1234567890123456789'><img alt='离线作者：已连接的测试作品'>已连接的测试作品</a></div>已经到底了":
                         "登录后查看更多作品")+"</body>";
+                    if(linked&&page!=null&&page.task!=0){
+                        result=html+@"<title>离线作者的抖音</title><body>作品 70
+                          <nav><span>作品</span><button onclick=""document.querySelector('section').style.display='block'"">合集</button><span>短剧</span></nav>
+                          <section style='display:none'><a href='/collection/7210000000000000001/1'>科学课堂<br>更新至 8 集</a></section>
+                          <div id='pane' style='height:280px;overflow-y:auto'><div data-e2e='user-post-list' id='posts'></div></div>
+                          <div id='end'></div>
+                          <script>
+                            let loaded=0;
+                            function draw(){
+                              let stop=Math.min(loaded+21,70);
+                              for(;loaded<stop;loaded++){
+                                let a=document.createElement('a'),img=document.createElement('img');
+                                a.href='/video/12345678901234567'+String(loaded).padStart(2,'0');
+                                a.style.cssText='display:block;height:55px';
+                                img.alt='离线作者：离线作品 '+loaded;
+                                a.append(img);posts.append(a);
+                              }
+                              if(loaded===70)end.textContent='已经到底了';
+                            }
+                            pane.onscroll=()=>{if(pane.scrollTop+pane.clientHeight>=pane.scrollHeight-3)draw()};
+                            draw();
+                          </script></body>";
+                    }
                 }else if(scan!=null&&path.StartsWith("/video/")){
                     status=200;
                     result=html+"<body><script>fetch('/aweme/v1/web/aweme/detail/?aweme_id="+scan.video+"').then(r=>r.json())</script></body>";

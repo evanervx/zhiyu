@@ -127,10 +127,96 @@ class OfflineInstrumentation:Instrumentation(){
         check(state("douyin")=="guest")
         pass("isolated app markers, rejected destination and per-site sign-out")
         checkLoginPage(app)
+        checkCataloguePage(app)
         checkHome(app)
     }
-    // Exercise the production UI on the actual system WebView of the empty,
-    // offline emulator. No HTML fixtures, touch coordinates or account input.
+    // Exercise the real underlay/overlay and their task ownership. Supply
+    // local HTML before navigation, with all network loads disabled.
+    private fun checkPanels(activity:android.app.Activity,home:android.webkit.WebView){
+        val root=home.parent as android.view.ViewGroup
+        val owner="MS4wLjABAAAALocalAutomaticTestProfile"
+        val video="7234567890123456777"
+        val group="7245567890123456777"
+        var loads=0
+        lateinit var current:android.webkit.WebView
+        val panel=OfficialPage(activity,home){web,url->
+            web.settings.blockNetworkLoads=true
+            current=web
+            loads++
+            val html=when{
+                url.endsWith("/user/$owner")->"""<title>课堂的抖音</title><body>作品 70
+                    <nav><span>作品</span><button onclick="document.querySelector('section').hidden=false">合集</button></nav>
+                    <div data-e2e="user-post-list"><a href="/video/$video"><img alt="课堂：海洋">海洋</a></div>
+                    <section hidden><a href="/collection/$group/1">科学课<br>更新至 8 集</a></section>登录后查看更多作品</body>"""
+                url.endsWith("/collection/$group/1")->"""<div data-e2e="related-video"><div data-e2e="user-info"><a href="/user/$owner">课堂</a></div>
+                    <div data-e2e="aweme-mix">合集 · 科学课<ul><li><a href="/video/$video"><img src="https://test.douyinpic.com/1.jpeg" alt="科学课第1集">02:01</a>
+                    <a href="/video/$video">第1集 | 地理</a></li></ul></div></div>"""
+                url=="https://www.douyin.com/"->"""<body><div role="dialog"><b>扫码登录</b><h3>验证码登录</h3>
+                    <canvas class="qrcode loading" height="152" width="152"></canvas><input></div></body>"""
+                else->error("Unexpected navigation")
+            }
+            val base=if(url.endsWith("/collection/$group/1"))"https://www.douyin.com/video/$video" else url
+            web.loadDataWithBaseURL(base,"<!doctype html><meta charset=utf-8>"+html,"text/html","utf-8",base)
+        }
+        fun receive(block:((JSONObject)->Unit)->Unit):JSONObject{
+            val latch=CountDownLatch(1)
+            lateinit var result:JSONObject
+            runOnMainSync{block{value->result=value;latch.countDown()}}
+            check(latch.await(6,TimeUnit.SECONDS)){"Missing page reply"}
+            return result
+        }
+        fun ready(login:Boolean=false,read:()->JSONObject):JSONObject{
+            val limit=SystemClock.elapsedRealtime()+12_000L
+            while(true){
+                val v=read()
+                val result=v.optString(if(login)"state" else "status")
+                if(result!="waiting"&&result!="loading")return v
+                check(SystemClock.elapsedRealtime()<limit){
+                    var diagnostic=""
+                    runOnMainSync{diagnostic="${current.url} ${current.progress} ${current.title}"}
+                    "Unready test panel $result $diagnostic"
+                }
+                SystemClock.sleep(130)
+            }
+        }
+        val request=JSONObject().put("task",51L).put("top",.1).put("channel","user-d-$owner")
+        try{
+            runOnMainSync{
+                panel.open(request)
+                check(root.getChildAt(0)===current&&root.indexOfChild(home)>0&&!current.isFocusable)
+                panel.closeSync(50L)
+            }
+            val first=ready{receive{panel.read(false,51L,false,it)}}
+            check(first.optString("status")=="limited"&&first.optBoolean("canCollect")){"Profile status $first"}
+            check(receive{panel.read(true,51L,true,it)}.getString("status")=="waiting")
+            check(ready{receive{panel.read(false,51L,true,it)}}.getJSONArray("collections").getJSONObject(0).getString("id")==group)
+            runOnMainSync{
+                request.put("task",52L).put("collection",group).put("series","科学课")
+                check(runCatching{panel.open(JSONObject(request.toString()).put("linked",true))}.isFailure)
+                panel.open(request)
+                panel.closeSync(51L)
+            }
+            val found=ready{receive{panel.read(false,52L,false,it)}}
+            check(found.optString("status")=="ok"&&found.getJSONArray("rows").getJSONObject(0).getString("id")==video){"Public album status $found"}
+            val login=JSONObject().put("site","douyin").put("top",.12)
+            runOnMainSync{
+                panel.openPlatform(login)
+                panel.closeSync(52L)
+                check(root.indexOfChild(current)>root.indexOfChild(home)&&current.settings.mediaPlaybackRequiresUserGesture)
+                check(runCatching{panel.open(request)}.isFailure)
+            }
+            val form=ready(true){receive{panel.act(login.put("action","inspect"),it)}}
+            check(form.optBoolean("qrPending")){"Loading icon misreported $form"}
+            receive{panel.act(login.put("action","resize").put("top",.19),it)}
+            runOnMainSync{
+                current.evaluateJavascript("document.querySelector('canvas').classList.remove('loading')",null)
+            }
+            check(receive{panel.act(login.put("action","inspect"),it)}.getString("state")=="scan")
+            check(loads==3){"Unexpected reload"}
+            pass("Android hidden catalogue, album redirect, rejected linked album, foreground priority and login resize without reload")
+        }finally{runOnMainSync{panel.close()}}
+    }
+
     private fun checkHome(ctx:Context){
         val activity=startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try{
@@ -146,12 +232,17 @@ class OfflineInstrumentation:Instrumentation(){
             fun ready(selector:String){
                 val deadline=SystemClock.elapsedRealtime()+18_000
                 while(eval("!!document.querySelector('$selector')")!="true"){
-                    check(SystemClock.elapsedRealtime()<deadline){"Did not render $selector"}
+                    check(SystemClock.elapsedRealtime()<deadline){
+                        val diagnostic=eval("""[document.readyState,document.querySelector('.nav [aria-current]')?.dataset.key,
+                            document.querySelector('.home-first .card')?.dataset.key,Object.keys(JSON.parse(localStorage.zhiyu1||'{}').history||{}).length]""")
+                        "Did not render $selector after $diagnostic"
+                    }
                     SystemClock.sleep(180)
                 }
                 SystemClock.sleep(450)
             }
             ready(".home-first .card")
+            checkPanels(activity,browser)
             if(android.os.Build.VERSION.SDK_INT>=35&&!ctx.isTv()){
                 lateinit var actual:List<Int>
                 lateinit var expected:List<Int>
@@ -166,6 +257,11 @@ class OfflineInstrumentation:Instrumentation(){
                 }
                 check(actual==expected){"WebView and safe insets differ: $actual vs $expected"}
                 pass("WebView inside Android system bars $actual")
+            }
+            if(ctx.isTv()){
+                eval("document.querySelector('.home-first .card').focus()")
+                SystemClock.sleep(350)
+                check(eval("document.activeElement.matches('.home-first .card')")=="true")
             }
             val metrics=JSONArray(eval("""(()=>{
                 const box=s=>document.querySelector(s).getBoundingClientRect()
@@ -212,6 +308,58 @@ class OfflineInstrumentation:Instrumentation(){
             ready(".account-setting")
             check(eval("Array.from(document.querySelectorAll('.connection')).every(c=>c.scrollWidth<=c.clientWidth+2)")=="true")
             pass("settings login buttons fit")
+            // Exercise both variants with the same (empty, offline) QA data.
+            eval("sessionStorage.beforeLayout=localStorage.zhiyu1")
+            try{
+                eval("""(()=>{
+                    const prefs=JSON.parse(localStorage.zhiyu1)
+                    prefs.favorites=[];prefs.autoUpdate=false
+                    prefs.history=Object.fromEntries(['BV1fAUYzFEbm','7391638257118891298','BV1ZpkfzDEwo'].map((id,i)=>
+                        [id,{time:100-i,pos:20,duration:250}]))
+                    localStorage.zhiyu1=JSON.stringify(prefs)
+                })()""")
+                check(eval("!!JSON.parse(localStorage.zhiyu1).history.BV1fAUYzFEbm")=="true")
+                // The main WebView rejects navigation requests from the page.
+                runOnMainSync{browser.reload()}
+                ready("[data-key=resume-BV1fAUYzFEbm]")
+                val even="""(selector=>{
+                    const list=[...document.querySelectorAll(selector+' .card')],ref=list[0].offsetWidth
+                    return list.length>=3&&ref>innerWidth/5&&list.every(el=>{
+                        const pic=el.querySelector('.thumb'),line=el.querySelector('.byline')
+                        return Math.abs(el.offsetWidth-ref)<2&&Math.abs(pic.offsetWidth-ref)<2&&
+                          Math.abs(pic.offsetHeight-ref*9/16)<2&&line.offsetTop>=pic.offsetHeight-1&&line.offsetWidth<=ref+1
+                    })
+                })"""
+                check(eval(even+"('.home-first')")=="true"){"Resume cards not aligned"}
+                for(tab in listOf("downloads","saved")){
+                    eval("document.querySelector('[data-key=nav-$tab]').click()")
+                    ready(".empty .explore-action")
+                    check(eval("""(()=>{
+                        const box=s=>document.querySelector(s).getBoundingClientRect()
+                        const arrow=box('.explore-action svg'),text=box('.explore-action span'),btn=box('.explore-action')
+                        return arrow.left-text.right>=3&&btn.top-box('.empty h3').bottom>=8&&
+                          Math.abs((arrow.top+arrow.bottom-text.top-text.bottom)/2)<2&&
+                          Math.abs((arrow.right+text.left-btn.right-btn.left)/2)<2
+                    })()""")=="true"){"Action not centered: $tab"}
+                    eval("document.querySelector('.empty .explore-action').click()")
+                    ready(".grid .card")
+                    check(eval(even+"('.grid')")=="true"){"Browse cards not aligned"}
+                }
+                for(id in listOf("historylab","yong","langhua")){
+                    eval("document.querySelector('[data-key=grid-$id]').click()")
+                    ready("[data-key=heart]")
+                    eval("document.querySelector('[data-key=heart]').click()")
+                    ready("[data-key=heart][aria-pressed=true]")
+                    eval("document.querySelector('[data-key=nav-explore]').click()")
+                    ready(".grid .card")
+                }
+                eval("document.querySelector('[data-key=nav-saved]').click()")
+                ready(".grid .card")
+                check(eval(even+"('.grid')")=="true"){"Saved cards not aligned"}
+                pass("WebView equal covers across resume, browse, saved and aligned empty buttons")
+            }finally{
+                eval("localStorage.zhiyu1=sessionStorage.beforeLayout;sessionStorage.removeItem('beforeLayout')")
+            }
         }finally{runOnMainSync{activity.finish()}}
     }
 
@@ -238,13 +386,26 @@ class OfflineInstrumentation:Instrumentation(){
             const graphic=document.createElement('canvas')
             graphic.width=graphic.height=140
             heading.appendChild(graphic)
+            graphic.className='qrcode loading'
             results.push(state())
+            graphic.className='qrcode'
+            results.push(state())
+            const input=document.createElement('input')
+            document.body.append(input);input.focus()
+            results.push(ZhiyuSite.inspect({site:'douyin',action:'inspect',touch:true}).editing===true)
+            input.remove()
             heading.remove()
             results.push(state())
             document.title='安全验证'
             results.push(state())
             return results
         })()"""
+        val result=readFixture(app,"https://www.douyin.com/user/self",html,code)
+        check(result=="""["rateLimited",true,true,2,true,1,false,"qrExpired","form","form","scan",true,"form","verify"]"""){"Unexpected login states $result"}
+        pass("Android WebView rate limit, password and SMS tabs without sending, expired QR, loading icon, scan, focused input and verification")
+    }
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun readFixture(app:Context,url:String,html:String,code:String):String{
         val latch=CountDownLatch(1)
         lateinit var page:android.webkit.WebView
         var result=""
@@ -258,13 +419,47 @@ class OfflineInstrumentation:Instrumentation(){
                     v.evaluateJavascript(code){raw->result=raw.orEmpty();latch.countDown()}
                 }
             }
-            page.loadDataWithBaseURL("https://www.douyin.com/user/self",html,"text/html","utf-8",null)
+            page.loadDataWithBaseURL(url,html,"text/html","utf-8",null)
         }
         try{
-            check(latch.await(15,TimeUnit.SECONDS)){"Local login fixture timed out"}
-            check(result=="""["rateLimited",true,true,2,true,1,false,"qrExpired","form","scan","form","verify"]"""){"Unexpected login states $result"}
+            check(latch.await(15,TimeUnit.SECONDS)){"Local reader fixture timed out"}
+            return result
         }finally{runOnMainSync{page.destroy()}}
-        pass("Android WebView rate limit, password and SMS tabs without sending, expired QR, scan, form and verification")
+    }
+    private fun checkCataloguePage(app:Context){
+        val reader=app.assets.open("author-reader.js").bufferedReader().use{it.readText()}
+        val owner="MS4wLjABAAAALocalAutomaticTestProfile"
+        val album="7210000000000000001"
+        val html="""<!doctype html><meta charset=utf-8><title>课堂的抖音</title>作品 70
+            <nav><span>作品</span><button onclick="document.querySelector('section').style.display='block'">合集</button><span>短剧</span></nav>
+            <div data-e2e="user-post-list"></div><div>登录后查看更多作品</div>
+            <section style="display:none"><a href="/collection/$album/1">科学课<br>更新至 8 集</a></section>"""
+        val states=readFixture(app,"https://www.douyin.com/user/$owner",html,"""(()=>{
+            $reader
+            const ref={site:'douyin',profile:'$owner',advance:true}
+            const box=document.querySelector('[data-e2e="user-post-list"]')
+            for(let i=0;i<21;i++)box.insertAdjacentHTML('beforeend','<a href="/video/72345678901234567'+('0'+i).slice(-2)+'"><img alt="课堂：视频'+i+'"></a>')
+            const page=ZhiyuRead.readAuthor(ref)
+            const opened=ZhiyuRead.readCollections(ref).status
+            const a=ZhiyuRead.readCollections({...ref,advance:false})
+            const wrong=ZhiyuRead.readCollections({...ref,profile:ref.profile+'wrong'})
+            document.title='安全验证'
+            return [page.status,page.canCollect,page.total,page.rows.length,opened,a.status,a.collections[0]?.count,
+              a.collections[0]?.id==='$album',wrong.status,ZhiyuRead.readCollections(ref).status]
+        })()""")
+        check(states=="""["limited",true,70,21,"waiting","ok",8,true,"unrelated","blocked"]"""){"Unexpected profile signals $states"}
+        val rows="""<!doctype html><meta charset=utf-8><div data-e2e="related-video"><div data-e2e="user-info"><a href="/user/$owner">课堂</a></div>
+            <div data-e2e="aweme-mix">合集 · 科学课<ul><li><a href="/video/7234567890123456799"><img src="https://test.douyinpic.com/1.jpeg" alt="科学课第1集">02:01</a>
+            <a href="/video/7234567890123456799">第1集 | 地理</a></li></ul></div></div>"""
+        val checks=readFixture(app,"https://www.douyin.com/video/7234567890123456799",rows,"""(()=>{
+            $reader
+            const ref={album:'$album',title:'科学课',profile:'$owner'}
+            const a=ZhiyuRead.readSeries(ref)
+            return [a.status,a.rows.length,a.rows[0]?.number,ZhiyuRead.readSeries({...ref,title:'其它课'}).status,
+                ZhiyuRead.readSeries({...ref,profile:ref.profile+'other'}).status]
+        })()""")
+        check(checks=="""["ok",1,1,"unrelated","unrelated"]"""){"Unexpected public album $checks"}
+        pass("WebView 21 visible works, public albums, author and title isolation, stop at verification")
     }
     private fun testTree(ctx:Context){
         val start=Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

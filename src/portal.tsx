@@ -105,7 +105,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   useEffect(()=>{
     let disposed=false,next=0,started=false,adjusted=false,tries=0
     let requestIssued=false,qualityAttempts=0,expired=false
-    let watchUntil=Date.now()+20000
+    let watchUntil=Date.now()+20000,typing=false
     let previousBounds='',ready=false,nextCheck=0,previousFrame:PlatformFrame['state']='loading'
     const install=async(resizing=false)=>{
       if(!bar.current||disposed||halted.current||resizing&&!ready)return
@@ -144,7 +144,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       if(disposed||halted.current)return
       if(checking)return checking
       if(!force&&Date.now()<nextCheck)return
-      nextCheck=Date.now()+(douyinLogin?1000:1500)
+      nextCheck=Date.now()+(typing?3000:douyinLogin?1000:1500)
       checking=call('accountState',{site,verify:true}).then(async state=>{
         if(disposed||halted.current)return false
         if(separate&&active(state)){
@@ -191,7 +191,10 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           if(!['form','scan','qrExpired','rateLimited'].includes(f.state))guide('')
         }
         previousFrame=f.state
-        paint(f)
+        typing=!!f.editing
+        // Keep the toolbar height steady during typing. Android's keyboard
+        // already resizes the activity. Continue checking local sign-in.
+        if(!typing)paint(prev=>!item&&JSON.stringify(prev)===JSON.stringify(f)?prev:f)
         if(item&&site==='douyin'&&validTime(f.published)&&!statsFor(item.episode).date){
           updateStats([{id:item.episode.id,title:item.episode.title,date:f.published}])
         }
@@ -222,7 +225,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         if(++tries>=5){if(!disposed){explain(errorMessage(err));wait(true)}return}
       }
       // During initial load, inspect short-lived notices locally. No page reload.
-      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?1400:douyinLogin&&Date.now()<watchUntil?500:1800)
+      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?1400:typing?2300:douyinLogin&&!separate?1350:douyinLogin&&Date.now()<watchUntil?500:1800)
     }
     const mountPage=()=>{void install().then(ok=>{if(ok&&!disposed)void tick()})}
     // A minimized window or an opening keyboard can leave no valid rectangle
@@ -269,7 +272,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     (size?provider+'官方播放 · '+size:slow?'若页面未开始播放，可切回知屿播放':'正在打开官方播放器…'):
     frame.checkLimited?'抖音限制了扫码结果查询，暂勿刷新。可在官方页选择其他登录方式':
     frame.state==='confirm'?'已扫码，请在手机上确认。确认后请保持登录窗打开':
-    frame.state==='receiving'?'正在等待电脑收到登录结果，请勿刷新':
+    frame.state==='receiving'?(target==='windows'?'正在等待电脑收到登录结果，请勿刷新':'正在等待本机收到登录结果，请勿刷新'):
     frame.state==='cancelled'?'已取消登录，请在官方页重新选择登录方式':
     frame.state==='smsRequired'?'抖音要求使用手机验证码登录，请在官方页操作':
     methodHint?methodHint+(holdQr?'，暂勿刷新':''):
@@ -278,6 +281,8 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     frame.state==='qrExpired'?(douyinLogin?'二维码已失效。若手机已确认，请稍候，暂勿重复扫码':'二维码已失效，请在官方页手动刷新'):
     frame.manualWindow&&frame.state==='form'?'请按网页提示完成验证。若提示访问频繁，请勿刷新':
     frame.manualWindow&&frame.state==='login'?'请点抖音窗口右上角的「登录」':
+    frame.qrFailed?'二维码请求未成功，可在官方页使用手机号登录':
+    frame.qrPending?(slow?'二维码暂未显示，可用手机号登录，无需反复刷新':'正在等待二维码，也可使用手机号登录'):
     frame.state==='form'?'请在官方页选择登录方式':
     frame.state==='scan'?(douyinLogin?'请用抖音 App 扫码并在手机上确认':'打开'+provider+' App 扫码，在手机上确认'):
     frame.state==='loading'?(slow?'官网响应较慢，请稍候，避免重复刷新':'正在打开官方登录页…'):

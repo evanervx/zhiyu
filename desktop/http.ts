@@ -19,9 +19,7 @@ export function metaSite(link: string, expand=false): Site {
   } else {
     if(h==='api.bilibili.com' && ['/x/player/playurl','/x/web-interface/view','/x/web-interface/card','/x/v2/medialist/resource/list'].includes(p))return 'bili'
     if(h==='www.iesdouyin.com' && /^\/share\/video\/\d+\/?$/.test(p))return 'douyin'
-    if(h==='tv.cctv.com' && (/^\/\d+\/\d+\/\d+\/VIDE\w+\.shtml$/.test(p)||[
-      '/2023/08/25/VIDAgMsTJdZdANqIZkETRzVT230825.shtml','/2022/04/04/VIDACO0Ql6L8Q7t41qzriSTy220404.shtml','/2012/12/15/VIDA1355575000476220.shtml'
-    ].includes(p)) || h==='vdn.apps.cntv.cn' && p==='/api/getHttpVideoInfo.do' || p.endsWith('.m3u8') && checkUrl(link,'cctv'))return 'cctv'
+    if(h==='tv.cctv.com' && /^\/\d{4}\/\d{2}\/\d{2}\/(?:VIDE\w+|VIDA(?:\d{16}|[A-Za-z0-9]{20}\d{6}))\.shtml$/.test(p) || h==='vdn.apps.cntv.cn' && p==='/api/getHttpVideoInfo.do' || p.endsWith('.m3u8') && checkUrl(link,'cctv'))return 'cctv'
   }
   throw Error('暂不支持此来源')
 }

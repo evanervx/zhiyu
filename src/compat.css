@@ -24,7 +24,20 @@
 @supports not selector(button:focus-visible){
   .keyboard button:focus,.keyboard input:focus,html[data-device=tv] button:focus{outline:3px solid white;outline-offset:3px}
 }
+/* Some WebViews size the contents of a grid button to its label. Give both
+   layers the actual column width, independent of image load or title length. */
+.no-flex-gap .grid,.no-flex-gap .rack{
+  --tile:calc((100vw - 2 * var(--pad) - (var(--cols) - 1) * var(--gap)) / var(--cols))
+}
+@media(max-width:700px){
+  .no-flex-gap:not([data-device=tv]) .rack{--tile:calc((100vw - 2 * var(--pad) - var(--gap)) / 2.07)}
+}
+@media(min-width:500px) and (max-width:700px) and (max-height:520px) and (orientation:landscape){
+  .no-flex-gap[data-device=mobile] .rack{--tile:calc((100vw - 2 * var(--pad) - 2 * var(--gap)) / 3)}
+}
+.no-flex-gap .card,.no-flex-gap .card>.thumb,.no-flex-gap .card>.byline{width:var(--tile)}
 .no-flex-gap .action svg,.no-flex-gap .link svg:first-child,.no-flex-gap .brand img,.no-flex-gap .stamp svg,.no-flex-gap .kicker i{margin-right:.43em}
+.no-flex-gap .empty .explore-action svg{margin-right:0}
 .no-flex-gap .byline .avatar,.no-flex-gap .channel-preview .thumb,.no-flex-gap .edit-origin .thumb,
 .no-flex-gap .site-mark,.no-flex-gap .disk>svg,.no-flex-gap .input>svg{margin-right:.68rem}
 .no-flex-gap .hero-actions>*+*,.no-flex-gap .toolbar button+button,.no-flex-gap .pager button+button,

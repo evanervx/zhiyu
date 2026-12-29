@@ -29,6 +29,16 @@ internal object PlatformAccounts {
         if(multi())WebViewCompat.setProfile(page,"zhiyu-"+site)
         jar(site).setAcceptThirdPartyCookies(page,false)
     }
+    // A collection link can redirect to a video page. It must never
+    // open under an account and add a work to the user's viewing history.
+    fun canReadPublicCollection()=multi()||!hasSession(CookieManager.getInstance(),"douyin")
+    fun attachPublic(page:WebView){
+        val manager=if(multi()){
+            WebViewCompat.setProfile(page,"zhiyu-public")
+            profile("public").cookieManager
+        }else CookieManager.getInstance()
+        manager.setAcceptThirdPartyCookies(page,false)
+    }
     fun flush(site:String){jar(site).flush()}
     private fun hasSession(manager:CookieManager,site:String):Boolean{
         val origin=if(site=="bili")"https://api.bilibili.com/" else "https://www.douyin.com/"

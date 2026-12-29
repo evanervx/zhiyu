@@ -366,7 +366,7 @@ async function loginProtection(browser,issues,mode,w,h){
     await prompt('手机上确认')
     await time(11000)
     await signal('receiving')
-    await prompt('等待电脑')
+    await prompt(mode==='windows'?'等待电脑':'等待本机')
     assert.equal(await key('portal-reload').getAttribute('aria-disabled'),'true')
     await key('portal-reload').evaluate(el=>el.click())
     assert.equal(await page.evaluate(()=>window.checks.requests.includes('closeProfile')),false)

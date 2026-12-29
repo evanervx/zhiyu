@@ -9,8 +9,8 @@ android {
         applicationId "cn.zhiyu.family"
         minSdk 24
         targetSdk 35
-        versionCode 14
-        versionName "0.3.12"
+        versionCode 15
+        versionName "0.3.13"
         testInstrumentationRunner "cn.zhiyu.family.OfflineInstrumentation"
     }
     flavorDimensions += 'device'

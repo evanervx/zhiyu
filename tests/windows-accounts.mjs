@@ -258,6 +258,68 @@ try{
   assert.equal(await loads(),before+1)
   await logoutDouyin()
   console.log('PASS missing local connection flag recovered without loading a new document')
+  // The guest importer uses a new nonpersistent partition, separate
+  // from both synthetic logins. Fulfil all of its documents locally.
+  const owner='MS4wLjABAAAATestCollectionProfileOnly'
+  const album='7220000000000000001',video='7230000000000000002'
+  const source={channel:'user-d-'+owner,task:7753,top:.1,linked:false}
+  await application.evaluate(({app},{owner,album,video})=>{
+    globalThis.publicLoads=[]
+    app.on('session-created',s=>{
+      if(s.isPersistent())return
+      s.protocol.handle('https',req=>{
+        const u=new URL(req.url)
+        if(u.hostname!=='www.douyin.com')return new Response('',{status:404})
+        const html=body=>new Response('<meta charset=utf-8>'+body,{headers:{'Content-Type':'text/html; charset=utf-8'}})
+        if(u.pathname.startsWith('/user/')){
+          globalThis.publicLoads.push(u.pathname)
+          return html('<title>本地试验的抖音</title><body>作品 70<nav><span>作品</span><button onclick="document.querySelector(\'section\').hidden=false">合集</button></nav>'+
+            '<div data-e2e="scroll-list"><a href="/video/'+video+'"><img alt="本地试验：测试视频"></a></div>'+
+            '<section hidden><a href="/collection/'+album+'/1">地方史<br>更新至 3 集</a></section>登录后查看更多作品</body>')
+        }
+        if(u.pathname==='/collection/'+album+'/1'){
+          globalThis.publicLoads.push(u.pathname)
+          return html('<script>location.replace("/video/'+video+'")</script>')
+        }
+        if(u.pathname==='/video/'+video){
+          globalThis.publicLoads.push(u.pathname)
+          return html('<div data-e2e="related-video"><div data-e2e="user-info"><a href="/user/'+owner+'">本地试验</a></div>'+
+            '<div data-e2e="aweme-mix">合集 · 地方史<ul><li><a href="/video/'+video+'"><img alt="地方史第1集" src="https://fixture.douyinpic.com/test.png">12:11</a>'+
+            '<a href="/video/'+video+'">第1集 | 早期</a></li></ul></div></div>')
+        }
+        return new Response('',{status:404})
+      })
+    })
+  },{owner,album,video})
+  const probe=async task=>{
+    for(let t=0;t<40;t++){
+      const state=await call('readProfile',{task,advance:false})
+      if(!['waiting','unrelated'].includes(state.status))return state
+      await page.waitForTimeout(180)
+    }
+    throw Error('Hidden author did not render '+JSON.stringify(await application.evaluate(()=>globalThis.publicLoads)))
+  }
+  await call('openProfile',source)
+  const index=await probe(source.task)
+  assert.equal(index.status,'limited')
+  assert.equal(index.canCollect,true)
+  assert.equal(index.rows[0].id,video)
+  assert.equal((await call('readProfile',{task:source.task,collections:true,advance:true})).status,'waiting')
+  const groups=await call('readProfile',{task:source.task,collections:true,advance:false})
+  assert.deepEqual(groups.collections,[{id:album,profile:owner,title:'地方史',count:3}])
+  await call('closeSync',{task:source.task})
+  const work={...source,task:7754,collection:album,series:'地方史'}
+  for(const change of [{linked:true},{task:undefined},{video},{collection:album+'/1'},{series:''}])
+    await assert.rejects(call('openProfile',{...work,...change}))
+  await call('openProfile',work)
+  await call('closeSync',{task:source.task})
+  const series=await probe(work.task)
+  assert.equal(series.status,'ok')
+  assert.deepEqual(series.rows.map(e=>[e.id,e.number,e.series,e.profile]),[[video,1,work.series,owner]])
+  assert.equal(await children(),0)
+  await call('closeSync',{task:work.task})
+  assert.deepEqual(await application.evaluate(()=>globalThis.publicLoads),['/user/'+owner,'/collection/'+album+'/1','/video/'+video])
+  console.log('PASS hidden guest partition, visible collections, bound redirect, no foreground window or login')
   assert.deepEqual(issues,[])
   console.log('PASS Electron '+await application.evaluate(({app})=>app.getVersion())+' sandboxed providers, synthetic account flags, metadata, playback request, reload, isolated logout')
 }finally{

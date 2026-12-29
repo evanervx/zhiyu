@@ -23,7 +23,11 @@ namespace Zhiyu {
             return matches.Count==1 && matches[0].Groups[1].Value==scan.video;
         }
         void LimitDocument(object sender,CoreWebView2WebResourceRequestedEventArgs e) {
-            if(scan==null)return;
+            if(scan==null){
+                if(page!=null && page.task>0 && e.ResourceContext==CoreWebView2WebResourceContext.Media)
+                    e.Response=Core.Environment.CreateWebResourceResponse(null,204,"No Content","");
+                return;
+            }
             Uri uri;
             bool blocked=!Parse(e.Request.Uri,out uri);
             if(!blocked){

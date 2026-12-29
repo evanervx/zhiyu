@@ -18,6 +18,7 @@ export type PageBatch={rows:Episode[],candidates:Candidate[],total:number,skippe
 
 export function readPage(source:string,owner:string):PageBatch{
   const response=parseJson(source)
+  if([-352,-412,429,-509].includes(response.code))throw Error('平台要求验证或限制了访问频率')
   const data=response.data, list=data?.media_list
   if(response.code!==0||!Array.isArray(list)||list.length>50||typeof data.has_more!=='boolean')throw Error('平台未返回投稿目录')
   if(!list.length && (data.has_more||data.total_count))throw Error('本页暂时不可读')
@@ -58,7 +59,7 @@ export function readPage(source:string,owner:string):PageBatch{
 export type FirstPage={batch:PageBatch;reference?:number}
 type UploadOptions={
   first?:PageBatch
-  // Only explicit catalogue updates look up the public credit list. Indexing
+  // Only catalogue updates look up the public credit list. Indexing
   // utilities that only need a creator's own posts never fetch another author.
   credits?:ReadPage
   checking?:(i:number,n:number)=>void
@@ -67,6 +68,7 @@ type UploadOptions={
 async function collaboration(v:Candidate,owner:string,read:ReadPage):Promise<Episode[]>{
   const response=parseJson(await read('https://api.bilibili.com/x/web-interface/view?bvid='+v.id))
   if(biliRemoved(response,v.id))return []
+  if([-352,-412,429,-509].includes(response.code))throw Error('平台要求验证，暂时无法核对合作名单')
   if(response.code!==0)throw Error('平台暂时无法核对合作名单')
   const d=response.data
   if(!d||d.bvid!==v.id||!biliAttribution(d,v.owner,owner)||!d.rights||!d.cid)return []

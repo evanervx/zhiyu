@@ -48,15 +48,17 @@ export interface Prefs extends Directory {
   uploadMarks:UploadMarks
   chosen:string[]
   onlyChosen:boolean
+  autoUpdate:boolean
   streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},uploadMarks:{},chosen:[],onlyChosen:false,streaming:'high'}
+  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},uploadMarks:{},chosen:[],onlyChosen:false,autoUpdate:true,streaming:'high'}
   try {
     const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
     // The obsolete download preference must not change playback defaults on upgrade.
     if(saved&&typeof saved==='object')delete saved.economy
     const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:'high'}
+    prefs.autoUpdate=saved?.autoUpdate!==false
     const roots=[...channels,...prefs.added]
     prefs.links=validLinks(saved?.links,roots,peers,prefs.removed)
     prefs.selected=saved?.selected&&typeof saved.selected==='object'&&!Array.isArray(saved.selected)?saved.selected:{}
@@ -73,9 +75,10 @@ export function match(q:string,c:Channel){
 
 export const fromShare=(input:string,all:Channel[])=>identify(input,all,read,url=>call('expand',{url}))
 
-export async function profileCount(c:Channel){
+export async function profileCount(c:Channel,readPage=read){
   if(!c.owner)return
-  const r=parseJson(await read('https://api.bilibili.com/x/web-interface/card?mid='+c.owner))
+  const r=parseJson(await readPage('https://api.bilibili.com/x/web-interface/card?mid='+c.owner))
+  if([-352,-412,-509,429].includes(r.code))throw Error('平台要求验证或限制访问')
   if(r.code===0&&String(r.data?.card?.mid)===c.owner&&Number.isSafeInteger(r.data.archive_count)&&r.data.archive_count>0)
     return r.data.archive_count as number
 }

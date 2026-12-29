@@ -28,18 +28,36 @@ export function galleryRows(c:Channel,response:ProfileCards,series?:string){
   return [...rows.values()]
 }
 
+export const albumPath=/^\d{4}\/\d\d\/\d\d\/VIDA(?:\d{16}|[a-zA-Z0-9]{20}\d{6})\.shtml$/
+const cleanTitle=(s:string)=>s.replace(/[《》“”\s]/g,'')
+// A standalone episode may link to its series. Only follow exact CCTV
+// album addresses with a matching programme title, never "related" links.
+export function cctvAlbum(name:string,html:string){
+  const matches=new Set<string>()
+  for(const m of html.matchAll(/<a\b([^>]{1,1500})>([^<]{0,220})<\/a>/gi)){
+    const path=/\shref\s*=\s*["'](?:https:)?\/\/tv\.cctv\.com\/([^"'?#]+)["']/i.exec(m[1])?.[1]
+    if(!path||!albumPath.test(path))continue
+    const title=/\stitle\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1]
+    if([title,m[2]].some(t=>t&&cleanTitle(t)===cleanTitle(name)))matches.add(path)
+  }
+  return matches.size===1?[...matches][0]:undefined
+}
+export function albumTitle(html:string){
+  const title=/<title[^>]*>([^<]{1,220})<\/title>/i.exec(html)?.[1]?.trim()||''
+  return (/《([^》]{1,60})》/.exec(title)?.[1]||title.split(/[_\-丨|]/)[0]).trim().slice(0,60)
+}
 const seriesImage=(s?:string)=>s&&/^https:\/\/[\w.-]+\.cctvpic\.com\/[\w./-]+\.(jpe?g|png|webp)$/i.test(s)?s:undefined
 export function cctvIndex(c:Channel,html:string):Episode[]{
   if((c.source||c.site)!=='cctv'||c.pending)throw Error('栏目来源不匹配')
   const rows=new Map<string,Episode>()
-  const clean=(s:string)=>s.replace(/[《》“”\s]/g,'')
+  const clean=cleanTitle
   const attr=(s:string,key:string)=>new RegExp('\\s'+key+'\\s*=\\s*["\\x27]([^"\\x27]+)["\\x27]','i').exec(s)?.[1]||''
   // Read attributes as text only. Never attach the external document or execute its scripts.
   for(const m of html.matchAll(/<a\b([^>]{1,1600})>\s*<img\b([^>]{1,2500})>/gi)){
     const title=attr(m[1],'title').trim().slice(0,175)
     if(!title||!clean(title).includes(clean(c.name)))continue
     const path=/^(?:https:)?\/\/tv\.cctv\.com\/(\d{4}\/\d{2}\/\d{2}\/(VIDE[a-zA-Z0-9]{10,60})\.shtml)$/.exec(attr(m[1],'href'))
-    if(!path)continue
+    if(!path||!recommendable(path[2],title))continue
     const image=seriesImage((attr(m[2],'lazy')||attr(m[2],'src')).replace(/^(?:http:)?\/\//,'https://'))
     rows.set(path[2],{id:path[2],link:path[1],title,image})
   }
@@ -74,7 +92,8 @@ export function reconcile(channels:Channel[],programs:Record<string,Episode[]>,e
       inChannel.add(e.id)
       if(!e.collaborator)seen.add(e.id)
       const publisher=e.collaborator&&typeof e.publisher==='string'?e.publisher.trim().slice(0,60):undefined
-      ;(result[c.id]||=[]).push({...e,image,profile:c.profile,publisher})
+      const after=typeof e.after==='string'&&e.after.length<=80&&!c.owner?e.after:undefined
+      ;(result[c.id]||=[]).push({...e,image,profile:c.profile,publisher,...(e.after!==undefined?{after}:{})})
     }
   }
   return result

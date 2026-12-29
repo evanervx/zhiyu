@@ -1,7 +1,7 @@
 import type {Channel,Episode,Topic} from './types.ts'
 import type {ReadPage} from './media.ts'
 import {biliItem, cctvItem, dyItem, fromBiliView, durationLabel, parseJson} from './media.ts'
-import {galleryImages,validThumb} from './listing.ts'
+import {albumPath,albumTitle,cctvIndex,galleryImages,validThumb} from './listing.ts'
 import {pageAddress,readPage,type FirstPage} from './uploads.ts'
 import {douyinStats} from './statistics.ts'
 
@@ -35,7 +35,8 @@ export function readDirectory(input:Partial<Directory>|null,builtIn:Channel[],ke
     }else if(site==='douyin'&&typeof profile==='string'&&profileId.test(profile)&&id==='user-d-'+profile&&!owners.has(profile)){
       added.push({id,site,profile,...fields});owners.add(profile)
     }else if(site==='cctv'&&id.startsWith('user-c-')&&validVideo.test(id.slice(7))){
-      added.push({id,site,...fields})
+      const album=typeof raw.album==='string'&&albumPath.test(raw.album)?raw.album:undefined
+      added.push({id,site,...fields,...(album?{album}:{})})
     }else continue
     ids.add(id)
   }
@@ -119,6 +120,17 @@ export async function identify(input:string,channels:Channel[],read:ReadPage,exp
   }
   if(h==='tv.cctv.com'){
     const path=u.pathname.slice(1)
+    if(albumPath.test(path)){
+      const html=await read('https://tv.cctv.com/'+path)
+      const name=albumTitle(html)
+      if(!name)throw Error('未能核对央视栏目名称，请改用单集链接')
+      const base:Channel={...suggestion(name),id:'',site:'cctv',album:path}
+      const parts=cctvIndex(base,html)
+      const id='user-c-'+parts[0].id
+      const known=channels.find(c=>!c.pending&&(c.source||c.site)==='cctv'&&(c.album===path||c.id===id||normalize(c.name)===normalize(name)))
+      const channel=known?.id.startsWith('user-c-')&&!known.album?{...known,album:path}:known||{...base,id}
+      return {channel,parts,episode:parts[0],isNew:!known}
+    }
     const d=await cctvItem(path,read)
     const id=path.split('/')[3].split('.')[0]
     const title=clean(d.title,165)
