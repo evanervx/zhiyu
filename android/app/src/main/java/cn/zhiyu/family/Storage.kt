@@ -79,6 +79,10 @@ internal data class Destination(
     }
 }
 internal object Storage {
+    fun folderIntent()=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            .putExtra("android.content.extra.SHOW_ADVANCED",true)
     private fun settings(c:Context)=c.getSharedPreferences("disk",Context.MODE_PRIVATE)
     private fun attached(c:Context,id:String):StorageVolume? {
         val volumes=c.getSystemService(StorageManager::class.java).storageVolumes.filter {

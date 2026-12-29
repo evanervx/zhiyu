@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
+import org.json.JSONArray
 import java.util.concurrent.Executors
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -31,6 +32,12 @@ internal fun playbackRenderers(context:android.content.Context, failedVideoDecod
         else codecs.filter{it.softwareOnly&&it.name!=failedVideoDecoder}
     }
     return factory
+}
+
+internal object PlayerRequestCode {
+    const val SOURCE=1
+    const val CHOICES=2
+    const val DOWNLOAD=3
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -45,9 +52,12 @@ class PlayerActivity:Activity() {
     private var prepared=false
     private var started=false
     private val handler=Handler(Looper.getMainLooper())
-    private data class Stream(val source:LocalVideo,val media:JSONObject?,val quality:String)
+    private data class Stream(val source:LocalVideo,val media:JSONObject?,val quality:String,val expectedHeight:Int=0)
     private data class Restore(val stream:Stream,val position:Long,val autoplay:Boolean)
     private lateinit var menu:PlaybackMenu
+    private lateinit var download:PlayerDownload
+    private var action=0
+    private var resumeAfterPicker=false
     private var current:Stream?=null
     private var backup:Restore?=null
     private var pixels=""
@@ -57,16 +67,56 @@ class PlayerActivity:Activity() {
     private val switchTimeout=Runnable{if(switching&&backup==null)rejectChange("获取片源超时，已保留原播放")}
     private fun updateMenu(){
         val item=current?:return
-        menu.refresh(item.media!=null,item.quality,pixels,switching)
+        menu.refresh(item.media!=null,pixels,switching||action!=0,action==PlayerRequestCode.CHOICES)
+        download.update(prepared&&!switching&&action==0&&item.media!=null,action==PlayerRequestCode.DOWNLOAD)
     }
     private fun chooseSource(){
         val item=current?:return
-        if(switching||!prepared)return
+        if(switching||action!=0||!prepared)return
         view.showController()
-        val online=item.media!=null
-        val site=item.media?.optString("site")?:intent.getStringExtra("site").orEmpty()
-        menu.show(online,item.quality,site,pixels,intent.getBooleanExtra("canOnline",false),
-            Transfers.hasDownload(id),item.media?.optBoolean("fixedQuality")==true||!online&&site=="cctv")
+        val media=item.media
+        fun show(choices:JSONArray){
+            if(started&&current===item)menu.show(media!=null,item.quality,pixels,
+                intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices)
+        }
+        val variants=media?.optJSONArray("variants")
+        if(variants==null||variants.length()<2||media.optBoolean("fixedQuality")||pixels.isEmpty()){
+            show(JSONArray());return
+        }
+        query(PlayerRequestCode.CHOICES,Bundle().apply{
+            putString("pixels",pixels)
+            putString("variants",variants.toString())
+        }){result->show(JSONArray(result?.getString("choices")?:"[]"))}
+    }
+    // A single reply is outstanding. A late response must not change a new
+    // episode or reopen a dialog after the player has closed.
+    private fun query(code:Int,params:Bundle,done:(Bundle?)->Unit){
+        val stream=current?:return
+        if(switching||action!=0||!prepared||isFinishing||isDestroyed)return
+        val resolver=intent.getParcelableExtra<ResultReceiver>("resolver")?:return
+        val token=++generation
+        action=code;updateMenu()
+        view.controllerShowTimeoutMs=0
+        view.showController()
+        val reply=object:ResultReceiver(handler){
+            override fun onReceiveResult(resultCode:Int,data:Bundle?){
+                if(token!=generation||action!=code||isFinishing||isDestroyed)return
+                handler.removeCallbacks(expired)
+                action=0
+                view.controllerShowTimeoutMs=3200
+                view.showController()
+                updateMenu()
+                if(resultCode!=RESULT_OK)Toast.makeText(this@PlayerActivity,
+                    data?.getString("error")?:"操作超时，请稍后重试",Toast.LENGTH_LONG).show()
+                done(if(resultCode==RESULT_OK)data else null)
+            }
+            val expired=Runnable{onReceiveResult(RESULT_CANCELED,null)}
+        }
+        handler.postDelayed(reply.expired,if(code==PlayerRequestCode.CHOICES)7000L else 90000L)
+        params.putString("id",id)
+        params.putString("quality",stream.media?.optString("served",stream.quality)?:stream.quality)
+        params.putParcelable("reply",reply)
+        resolver.send(code,params)
     }
     private fun rejectChange(message:String){
         generation++
@@ -76,9 +126,9 @@ class PlayerActivity:Activity() {
         view.showController()
         Toast.makeText(this,message,Toast.LENGTH_LONG).show()
     }
-    private fun requestChange(choice:String){
+    private fun requestChange(choice:String,expectedHeight:Int){
         val old=current?:return
-        if(switching||!prepared||!started)return
+        if(switching||action!=0||!prepared||!started)return
         val request=++generation
         switching=true;updateMenu()
         handler.postDelayed(switchTimeout,42000)
@@ -106,11 +156,14 @@ class PlayerActivity:Activity() {
                     val media=JSONObject(data.getString("media")?:throw Notice("片源无效"))
                     Network.validate(id,media)
                     val source=LocalVideo(android.net.Uri.parse(media.getString("url")),media.getString("kind")=="hls")
-                    commitChange(Stream(source,media,choice))
+                    if(expectedHeight>0&&media.optString("served",choice)!=choice){
+                        rejectChange("该画质已不可用，已保留原播放");return
+                    }
+                    commitChange(Stream(source,media,choice,expectedHeight))
                 }catch(e:Exception){rejectChange(e.messageForUser())}
             }
         }
-        resolver.send(1,Bundle().apply{putString("id",id);putString("quality",choice);putParcelable("reply",reply)})
+        resolver.send(PlayerRequestCode.SOURCE,Bundle().apply{putString("id",id);putString("quality",choice);putParcelable("reply",reply)})
     }
     private fun commitChange(next:Stream){
         val p=player?:return
@@ -186,8 +239,31 @@ class PlayerActivity:Activity() {
         top.addView(title,LinearLayout.LayoutParams(0,-2,1f))
         menu=PlaybackMenu(this,::requestChange)
         menu.button.setOnClickListener{chooseSource()}
-        val bottom=view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls)
-        bottom.addView(menu.button,0,LinearLayout.LayoutParams(-2,dp(38)).apply{gravity=Gravity.CENTER_VERTICAL})
+        download=PlayerDownload(this,id,menu.download,io,{
+            startActivityForResult(Storage.folderIntent(),PlayerDownload.PICK_USB)
+            resumeAfterPicker=player?.playWhenReady==true
+        }){query(PlayerRequestCode.DOWNLOAD,Bundle()){}}
+        download.update(false,false)
+        // Keep these visible even when Media3 moves its own controls into the
+        // overflow menu on a phone in portrait orientation.
+        val actions=LinearLayout(this).apply{
+            gravity=Gravity.CENTER_VERTICAL
+            addView(menu.download,LinearLayout.LayoutParams(-2,dp(42)).apply{marginEnd=dp(6)})
+            addView(menu.button,LinearLayout.LayoutParams(-2,dp(42)))
+        }
+        root.addView(actions,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.END))
+        root.addOnLayoutChangeListener{_,left,_,right,_,_,_,_,_->
+            // A wide control bar leaves room between time and settings. In
+            // portrait place the row above the seek bar and its touch target.
+            val compact=right-left<dp(500)
+            val end=dp(if(compact||isTv())14 else 58)
+            val bottom=dp(if(compact)104 else 9)
+            val layout=actions.layoutParams as FrameLayout.LayoutParams
+            if(layout.marginEnd!=end||layout.bottomMargin!=bottom){
+                layout.marginEnd=end;layout.bottomMargin=bottom
+                actions.layoutParams=layout
+            }
+        }
         if(!isTv())top.addView(ImageButton(this).apply{
             setImageResource(R.drawable.rotate_screen)
             setBackgroundColor(Color.TRANSPARENT)
@@ -201,7 +277,9 @@ class PlayerActivity:Activity() {
         if(isTv())view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility=View.GONE
         root.addView(top,FrameLayout.LayoutParams(-1,dp(72),Gravity.TOP))
         setContentView(root)
-        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {top.visibility=it})
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
+            top.visibility=it;actions.visibility=it;download.show(it==View.VISIBLE)
+        })
         val start=savedInstanceState?.getLong("pos")?:intent.getLongExtra("position",0L)
         handler.postDelayed(timeout,39000)
         io.execute{
@@ -276,18 +354,27 @@ class PlayerActivity:Activity() {
                     else->"本集暂时无法播放，请检查网络或更换分集"
                 })
             }
+            private fun ready(){
+                if(prepared||engine.playbackState!=Player.STATE_READY)return
+                // Some decoders report READY before the first size callback.
+                // Keep the previous stream available until the selected size is confirmed.
+                if(backup!=null&&(current?.expectedHeight?:0)>0&&pixels.isEmpty())return
+                prepared=true;handler.removeCallbacks(timeout)
+                backup=null;switching=false
+                updateMenu()
+            }
             override fun onVideoSizeChanged(videoSize:VideoSize){
                 if(player!==engine||videoSize.width<=0||videoSize.height<=0)return
+                val expected=current?.expectedHeight?:0
+                if(backup!=null&&expected>0&&minOf(videoSize.width,videoSize.height)!=expected){
+                    playbackFailure("片源画质已变化");return
+                }
                 pixels=videoSize.width.toString()+" × "+videoSize.height
-                updateMenu()
+                ready();updateMenu()
             }
             override fun onPlaybackStateChanged(state:Int){
                 if(player!==engine)return
-                if(state==Player.STATE_READY&&!prepared){
-                    prepared=true;handler.removeCallbacks(timeout)
-                    backup=null;switching=false
-                    updateMenu()
-                }
+                if(state==Player.STATE_READY)ready()
                 if(state==Player.STATE_ENDED)finish()
             }
         })
@@ -313,9 +400,19 @@ class PlayerActivity:Activity() {
                 if(e.action==KeyEvent.ACTION_DOWN&&e.repeatCount==0)chooseSource()
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_DOWN->{view.showController();return true}
+            KeyEvent.KEYCODE_DPAD_DOWN->{
+                if(e.action==KeyEvent.ACTION_DOWN&&e.repeatCount==0){
+                    view.showController()
+                    download.press()
+                }
+                return true
+            }
         }
         return super.dispatchKeyEvent(e)
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==PlayerDownload.PICK_USB&&resultCode==RESULT_OK)download.folderSelected(data)
     }
     override fun onSaveInstanceState(out:Bundle){out.putLong("pos",player?.currentPosition?:0L);super.onSaveInstanceState(out)}
     private fun stopWith(text:String){failed=text;finish()}
@@ -328,11 +425,15 @@ class PlayerActivity:Activity() {
         super.finish()
     }
     override fun onWindowFocusChanged(focus:Boolean){super.onWindowFocusChanged(focus);if(focus)immersive()}
-    override fun onStart(){super.onStart();started=true}
+    override fun onStart(){
+        super.onStart();started=true
+        if(resumeAfterPicker){resumeAfterPicker=false;player?.play()}
+    }
     override fun onStop(){started=false;player?.pause();super.onStop()}
     override fun onDestroy(){
         generation++
         handler.removeCallbacksAndMessages(null);io.shutdownNow()
+        if(::download.isInitialized)download.dismiss()
         if(::menu.isInitialized)menu.dismiss()
         if(::view.isInitialized)view.player=null
         player?.release();player=null

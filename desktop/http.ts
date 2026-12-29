@@ -77,6 +77,27 @@ export async function remote(link:string,site:Site,range?:string,signal?:AbortSi
   }
   throw Error('链接重定向过多')
 }
+export async function sample(id:string,url:string) {
+  const site=id.startsWith('BV')?'bili':'douyin'
+  guardMedia(id,{kind:'mp4',site,url})
+  const u=new URL(url)
+  if(site==='bili'?!u.pathname.endsWith('.mp4'):u.hostname!=='aweme.snssdk.com'||u.pathname!=='/aweme/v1/playwm/')
+    throw Error('不支持检测该视频地址')
+  const limit=16384
+  const {res}=await remote(url,site,'bytes=0-'+(limit-1),AbortSignal.timeout(5000))
+  const bytes:Buffer[]=[]
+  let size=0
+  try{
+    // A CDN can ignore Range and send a complete file. Stop at the header.
+    for await (const part of res){
+      const piece=part.subarray(0,limit-size)
+      bytes.push(piece)
+      size+=piece.length
+      if(size>=limit)break
+    }
+    return Buffer.concat(bytes).toString('base64')
+  }finally{res.destroy()}
+}
 export async function prepare(id:string,media:Media) {
   guardMedia(id,media)
   if(media.site!=='bili'&&media.site!=='douyin')throw Error('此来源不支持预检')

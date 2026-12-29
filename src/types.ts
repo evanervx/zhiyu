@@ -52,6 +52,8 @@ export interface Job {
   stamp: number
 }
 export type Quality = 'high' | 'medium' | 'low'
+export interface Variant {key:Quality; height?:number; bandwidth?:number; probe?:string; cid?:string; duration?:number}
+export interface Choice {key:Quality; height:number; label:string; detail:string; current:boolean}
 export type PlayMode = 'online' | 'offline'
 export type Kind = 'hls' | 'mp4'
 export interface Media {
@@ -61,6 +63,8 @@ export interface Media {
   size?: number
   portrait?: boolean
   fixedQuality?: boolean
+  variants?: Variant[]
+  served?: Quality
   rendition?: string
   segments?: {url: string; time: number}[]
 }
@@ -93,14 +97,15 @@ export interface Calls {
   text: [{url: string}, string]
   expand: [{url: string}, string]
   prepare: [{id:string;media:Media}, string]
-  switchSource: [{request:number; id:string; media?:Media; error?:string},void]
+  sample: [{id:string;url:string},string]
+  switchSource: [{request:number; id:string; media?:Media; choices?:Choice[]; queued?:boolean; error?:string},void]
   play: [PlayerRequest, {src?: string; kind?: Kind}]
-  download: [{id:string; media: Media; volume: string}, void]
+  download: [{id:string; media: Media; volume: string; request?:number}, void]
   pause: [{id: string}, void]
   remove: [{id:string}, void]
   playerFullscreen: [{full:boolean}, boolean]
   closePlayer: [undefined, void]
   exit: [undefined, void]
 }
-export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'; request?:number; mode?:PlayMode; quality?:Quality; id?:string; pos?:number; duration?:number; message?:string}
+export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'|'choices'|'playerDownload'; variants?:Variant[]; pixels?:string; request?:number; mode?:PlayMode; quality?:Quality; id?:string; pos?:number; duration?:number; message?:string}
 export type Call = <K extends keyof Calls>(method: K, ...args: Calls[K][0] extends undefined ? [] : [Calls[K][0]]) => Promise<Calls[K][1]>

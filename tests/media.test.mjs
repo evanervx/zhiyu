@@ -4,8 +4,9 @@ import fs from 'node:fs'
 import channels from '../src/channels.json' with {type:'json'}
 import programs from '../src/programs.json' with {type:'json'}
 import art from '../src/artwork.json' with {type:'json'}
-import {checkUrl,biliItem,biliParts,parseJson,parseVod,resolveMedia,shareItem} from '../src/media.ts'
-import {deliveryRedirect,guardMedia,metaSite} from '../desktop/http.ts'
+import {mp4Height,qualityChoices} from '../src/playback.ts'
+import {checkUrl,biliProbe,biliItem,biliParts,parseJson,parseVod,resolveMedia,shareItem} from '../src/media.ts'
+import {deliveryRedirect,guardMedia,metaSite,sample} from '../desktop/http.ts'
 import {rangeOf} from '../desktop/library.ts'
 
 function selection(id){
@@ -324,6 +325,66 @@ test('three streaming preferences request real platform renditions and honour fi
   assert.equal(fallback.url,base)
 })
 
+test('Bilibili menu uses the served tier and never offers an unavailable or unusable 1080P stream',async()=>{
+  const m=await resolveMedia(planet,false,bili({},{quality:64,accept_quality:[80,64,16]}),'high')
+  assert.equal(m.served,'medium')
+  assert.deepEqual(m.variants.map(v=>v.key),['medium','low'])
+  const rows=await qualityChoices(m.variants,m.served,'1280 × 720',async v=>{
+    assert.equal(await biliProbe(planet.episode.id,v,bili({},{quality:16})),mp4)
+    return 360
+  })
+  assert.deepEqual(rows.map(r=>[r.detail,r.current]),[['720P',true],['360P',false]])
+  const sd=await resolveMedia(planet,false,bili({},{quality:16,accept_quality:[80,16]}),'low')
+  assert.deepEqual(sd.variants.map(v=>v.key),['high','low'])
+  const [hd]=sd.variants
+  assert.equal(await biliProbe(planet.episode.id,hd,bili({},{quality:64})),undefined)
+  await assert.rejects(biliProbe(planet.episode.id,hd,bili({},{is_preview:true})),/暂时无法/)
+  await assert.rejects(biliProbe(planet.episode.id,hd,bili({},{timelength:15000})),/部分/)
+  const actual=await qualityChoices(sd.variants,'low','640 × 360',async()=>720)
+  assert.deepEqual(actual.map(r=>r.detail),['720P','360P'])
+  assert.equal((await resolveMedia(planet,false,bili({},{quality:64,accept_quality:[64]}),'high')).fixedQuality,true)
+  await assert.rejects(sample(planet.episode.id,'https://x.bilivideo.com/page'),/不支持/)
+  await assert.rejects(sample(dy.episode.id,'https://www.iesdouyin.com/share/video/'+dy.episode.id+'/'),/不支持/)
+  await assert.rejects(sample(dy.episode.id,mp4),/不受支持/)
+})
+
+test('MP4 header reads both tkhd versions, accepts portrait, and rejects incomplete and invalid tracks',()=>{
+  const box=(name,body)=>{
+    const data=Buffer.alloc(body.length+8)
+    data.writeUInt32BE(data.length)
+    data.write(name,4)
+    body.copy(data,8)
+    return data
+  }
+  for(const version of [0,1]){
+    const track=Buffer.alloc(version?96:84)
+    track[0]=version
+    track.writeUInt16BE(1080,track.length-8)
+    track.writeUInt16BE(1920,track.length-4)
+    const buffer=Buffer.concat([box('ftyp',Buffer.from('isom')),box('moov',box('trak',box('tkhd',track)))])
+    assert.equal(mp4Height(buffer),1080)
+    for(let i=0;i<buffer.length;i++)assert.equal(mp4Height(buffer.subarray(0,i)),undefined)
+    buffer.writeUInt32BE(0,12)
+    assert.equal(mp4Height(buffer),undefined)
+  }
+  assert.equal(mp4Height(Buffer.from('This is not a media response')),undefined)
+})
+
+test('Douyin menu probes only other public options, merges repeated 720P and hides failed probes',async()=>{
+  const url='https://aweme.snssdk.com/aweme/v1/playwm/?video_id=test&ratio=720p&line=0'
+  const m=await resolveMedia(dy,false,async()=>page({video:{width:1080,height:1920,play_addr:{url_list:[url]}}}),'medium')
+  const tried=[]
+  const rows=await qualityChoices(m.variants,m.served,'720 × 1280',async v=>{
+    tried.push(new URL(v.probe).searchParams.get('ratio'))
+    return 720
+  })
+  assert.deepEqual(tried,['1080p','540p'])
+  assert.deepEqual(rows,[{key:'medium',height:720,current:true,label:'高清',detail:'720P'}])
+  const distinct=await qualityChoices(m.variants,m.served,'720 × 1280',async v=>v.key==='high'?1080:576)
+  assert.deepEqual(distinct.map(r=>r.detail),['1080P','720P','576P'])
+  assert.deepEqual(await qualityChoices(m.variants,m.served,'720 × 1280',async()=>{throw Error('timeout')}),rows)
+})
+
 test('CCTV limits the quality menu to available streams and validates all rendition hosts',async()=>{
   const reader=playlist=>async url=>{
     if(url.includes('tv.cctv.com/'))return 'var guid="'+'a'.repeat(32)+'";'
@@ -331,6 +392,11 @@ test('CCTV limits the quality menu to available streams and validates all rendit
     return playlist
   }
   const master='#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nstream.m3u8'
+  const two=master.replace('600000','600000,RESOLUTION=640x360')+'\n#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720\nlarge.m3u8'
+  const chosen=await resolveMedia(zi,false,reader(two),'medium')
+  assert.deepEqual(chosen.variants.map(v=>v.key),['high','low'])
+  const items=await qualityChoices(chosen.variants,chosen.served,'640 × 360',()=>assert.fail('unexpected probe'))
+  assert.deepEqual(items.map(r=>[r.detail,r.current]),[['720P',false],['360P',true]])
   const multi=master+'\n#EXT-X-STREAM-INF:BANDWIDTH=1800000\nlarge.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=300000\nsmall.m3u8'
   for(const [q,file]of [['high','large'],['medium','stream'],['low','small']]){
     const m=await resolveMedia(zi,false,reader(multi),q)

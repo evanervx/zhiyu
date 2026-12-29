@@ -1,5 +1,5 @@
-import type { Channel, Episode, Media, Selection, Site, Quality } from './types.ts'
-import {isQuality} from './playback.ts'
+import type { Channel, Episode, Media, Selection, Site, Quality, Variant } from './types.ts'
+import {isQuality,levels} from './playback.ts'
 
 export type ReadPage = (url: string) => Promise<string>
 export type Prepare = (id:string,media:Media)=>Promise<string>
@@ -72,6 +72,41 @@ export function fromBiliView(d:Data){
   return biliParts({id:d.bvid,title:d.title,owner:String(d.owner?.mid),date:d.pubdate,duration:durationLabel(d.duration),image:checkedImage(d.pic)},
     (d.pages||[]).map((p:Data)=>({cid:String(p.cid),title:p.part,secs:p.duration,image:p.first_frame})))
 }
+const codes=[80,64,16]
+function biliRendition(bvid:string,cid:string,qn:number){
+  return 'https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn='+qn+'&fnval=1&platform=html5'
+}
+async function readRendition(url:string,expected:number,read:ReadPage){
+  const res=parseJson(await read(url))
+  const play=res.data
+  if(res.code!==0 || !play || play.is_preview || play.need_vip || play.has_paid===false && play.need_pay || play.drm_type)
+    throw Error('本集暂时无法在应用内播放')
+  if(play.durl?.length!==1 || !play.format?.includes('mp4'))throw Error('平台未提供完整的公开 MP4')
+  if(expected && Number(play.timelength||play.durl[0].length||0)+3000<expected*1000)
+    throw Error('平台只提供了部分内容，已保留栏目')
+  return play
+}
+// Use exactly the same public MP4 and full-episode checks for the menu and playback.
+export async function biliProbe(id:string,v:Variant,read:ReadPage){
+  const [bvid,suffix]=id.split('_p')
+  const cid=v.cid||''
+  if(!/^BV[\da-zA-Z]{10}$/.test(bvid)||!/^\d{1,18}$/.test(cid)||suffix&&suffix!==cid||!isQuality(v.key))return
+  const qn=codes[levels.indexOf(v.key)]
+  const play=await readRendition(biliRendition(bvid,cid,qn),v.duration||0,read)
+  if(play.quality&&Number(play.quality)!==qn)return
+  return official(play.durl[0].url,'bili')
+}
+function biliLevels(play:Data,requested:number,cid:string,duration:number){
+  const reported=Number(play.quality)||(play.format==='mp4720'?64:requested)
+  const available=Array.isArray(play.accept_quality)?play.accept_quality.map(Number):[]
+  // Never re-offer a tier that the current request just proved unavailable.
+  const variants=levels.flatMap((key,i)=>{
+    const q=codes[i]
+    if(q!==reported&&(!available.includes(q)||q===requested||requested===80&&q>reported))return []
+    return [{key,cid,duration}]
+  })
+  return {served:levels[codes.indexOf(reported)],variants,fixedQuality:variants.length<2}
+}
 async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare):Promise<Media> {
   const [bvid,suffix]=ep.id.split('_p')
   const d=await biliItem(bvid,read)
@@ -83,23 +118,14 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
   if(download && d.rights.download!==1)throw Error('作者或平台未开放下载')
   // A delivery failure can warrant a fresh URL. For downloads it must not lower the requested quality.
   const targets=download?[80,80,80]:quality==='low'?[16,16,16]:quality==='medium'?[64,64,16]:[80,64,16]
-  async function rendition(qn:number){
-    const res=parseJson(await read('https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn='+qn+'&fnval=1&platform=html5'))
-    const play=res.data
-    if(res.code!==0 || !play || play.is_preview || play.need_vip || play.has_paid===false && play.need_pay || play.drm_type)
-      throw Error('本集暂时无法在应用内播放')
-    if(play.durl?.length!==1 || !play.format?.includes('mp4'))throw Error('平台未提供完整的公开 MP4')
-    const expected=page?.duration || (!d.pages?.length?d.duration:0)
-    if(expected && Number(play.timelength||play.durl[0].length||0)+3000<expected*1000)
-      throw Error('平台只提供了部分内容，已保留栏目')
-    return play
-  }
+  const expected=page?.duration || (!d.pages?.length?d.duration:0)
+  const rendition=(qn:number)=>readRendition(biliRendition(bvid,cid,qn),expected,read)
   const attempts=prepare?targets.length:1
   let retriedServer=false
   for(let n=0;n<attempts;n++){
     let play=await rendition(targets[n])
     // Some responses to 1080P contain a low stream even though a better 720P MP4 is listed.
-    if(download&&Number(play.quality)>0&&Number(play.quality)<64&&Array.isArray(play.accept_quality)&&play.accept_quality.some((q:unknown)=>Number(q)===64)){
+    if(targets[n]===80&&Number(play.quality)>0&&Number(play.quality)<64&&Array.isArray(play.accept_quality)&&play.accept_quality.some((q:unknown)=>Number(q)===64)){
       const hd=await rendition(64)
       if(Number(hd.quality)>Number(play.quality))play=hd
     }
@@ -109,6 +135,7 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
       let url:string
       try{url=official(raw,'bili')}catch{continue}
       const candidate:Media={site:'bili',kind:'mp4',url,size:media.size||undefined,portrait:d.dimension?.height>d.dimension?.width}
+      if(!download)Object.assign(candidate,biliLevels(play,targets[n],cid,expected))
       if(!prepare)return candidate
       try{
         const final=await prepare(ep.id,candidate)
@@ -177,8 +204,13 @@ async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,qualit
   // For a source already at or below 720p the alternate rendition can be smaller.
   const small=v.width>0&&v.height>0&&Math.max(v.width,v.height)<=1280&&Math.min(v.width,v.height)<=720
   const requestVariant=quality==='low'||(quality==='high'&&!small)
+  // Only the ordinary public selector can be checked. Keep signed and save URLs untouched.
+  const variants:Variant[]=download?[]:levels.filter(k=>k!=='high'||!small).map(key=>({
+    key,probe:key==='medium'?original.url:douyinVariant(original.url,key==='high'?'1080p':'540p')
+  }))
   for(const url of requestVariant?[variant,original.url]:[original.url]){
-    if(!prepare)return {...original,url}
+    const playback=download?{}:{variants,served:url===variant?quality:'medium' as Quality}
+    if(!prepare)return {...original,...playback,url}
     try{
       const alternate=url.replace(/([?&])line=0(?=&|$)/,'$1line=1')
       let final:string
@@ -192,7 +224,7 @@ async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,qualit
       }
       // An empty result is an unsupported redirect. Keep the original watermark.
       if(!final&&alternate!==url)final=await prepare(ep.id,{...original,url:alternate})
-      if(final)return {...original,url:checkUrl(final,'douyin')}
+      if(final)return {...original,...playback,url:checkUrl(final,'douyin')}
     }catch(err){
       // The requested variant may be absent. Do not retry denials or verification prompts.
       if(download&&/（50[234]）/.test(String(err)))throw err
@@ -216,7 +248,7 @@ export function parseVod(input:string, url:string, quality:Quality='high') {
     throw Error('该播放清单暂不支持离线保存')
   const lines=input.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
   const parts:{url:string;time:number}[]=[]
-  const variants:{url:string;bw:number;pixels:number;rendition:string}[]=[]
+  const variants:{url:string;bw:number;pixels:number;height:number;rendition:string}[]=[]
   for(let i=1;i<lines.length;i++){
     if(lines[i].startsWith('#'))continue
     const path=checkUrl(new URL(lines[i],url).href,'cctv')
@@ -225,7 +257,7 @@ export function parseVod(input:string, url:string, quality:Quality='high') {
       const bw=Number(/[:,]\s*BANDWIDTH=(\d{1,12})(?:\s*,|$)/.exec(info)?.[1])||0
       const dim=/[:,]\s*RESOLUTION=(\d{1,5})x(\d{1,5})(?:\s*,|$)/i.exec(info)
       const width=Number(dim?.[1])||0,height=Number(dim?.[2])||0
-      variants.push({url:path,bw,pixels:width*height,rendition:width+'x'+height+'@'+bw})
+      variants.push({url:path,bw,pixels:width*height,height:Math.min(width,height),rendition:width+'x'+height+'@'+bw})
       continue
     }
     const seconds=Number(/^#EXTINF:([\d.]+)/.exec(lines[i-1])?.[1])
@@ -235,8 +267,12 @@ export function parseVod(input:string, url:string, quality:Quality='high') {
   if(variants.length && !parts.length){
     const dimensions=variants.every(v=>v.pixels>0)
     const sorted=variants.sort((a,b)=>(dimensions?b.pixels-a.pixels:0)||b.bw-a.bw)
-    const index=quality==='high'?0:quality==='medium'?Math.floor(sorted.length/2):sorted.length-1
-    return {next:sorted[index].url,fixedQuality:sorted.length===1,rendition:sorted[index].rendition}
+    const byLevel={high:sorted[0],medium:sorted[Math.floor(sorted.length/2)],low:sorted[sorted.length-1]}
+    const chosen=byLevel[quality]
+    const options=levels.filter(q=>q!=='medium'||sorted.length>2)
+    const served=options.find(q=>byLevel[q].url===chosen.url)||quality
+    const choices=options.map(key=>({key,height:byLevel[key].height,bandwidth:byLevel[key].bw}))
+    return {next:chosen.url,fixedQuality:sorted.length===1,rendition:chosen.rendition,served,choices}
   }
   if(!parts.length||parts.length>2000||variants.length||!lines.includes('#EXT-X-ENDLIST'))throw Error('暂不支持直播或不完整的分集')
   return {parts}
@@ -250,7 +286,7 @@ async function cctv(ep:Episode, download:boolean, read:ReadPage,quality?:Quality
     const variants=playlist.match(/^#EXT-X-STREAM-INF:/gm)
     if(!variants||variants.length===1)return {kind:'hls',url,site:'cctv',fixedQuality:true}
     const selected=parseVod(playlist,url,quality)
-    return {kind:'hls',url:selected.next||url,site:'cctv'}
+    return {kind:'hls',url:selected.next||url,site:'cctv',served:selected.served,variants:selected.choices,fixedQuality:selected.fixedQuality}
   }
   if(d.allow_download===false || d.forbid_download)throw Error('本集未开放下载')
   let list=parseVod(await read(url),url)

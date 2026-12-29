@@ -165,12 +165,12 @@ export function EpisodePic({c,ep}:{c:Channel;ep:Episode}){
 export const jobLabel=(job?:Job)=>!job?'下载到'+(tv?' U 盘':'本机'):({
   queued:'等待下载',running:job.restarted?'从头下载':'下载中',paused:'继续下载',done:'已下载',missing:tv?'插回原 U 盘':'文件不可用',failed:'重试下载'
 })[job.state]
-function transferPercent(j:Job){
+export function transferPercent(j:Job){
   const ratio=j.totalSegments?(j.completedSegments||0)/j.totalSegments:j.total?j.bytes/j.total:undefined
   // Only the final file verification can promote a job to done.
   return ratio===undefined?undefined:Math.max(0,Math.min(99,Math.floor(ratio*100)))
 }
-function downloadAction(j?:Job){
+export function downloadAction(j?:Job){
   return j?.state==='running'||j?.state==='queued'?'暂停下载':j?.state==='done'?'查看下载':jobLabel(j)
 }
 function Transfer({job:j}:{job:Job}){

@@ -45,7 +45,8 @@ async function open(offline){
       if(path==='/x/web-interface/view'){
         body=data({bvid:src.planet.id,cid:src.planet.cid||123,owner:{mid:src.planet.owner},duration:17,rights:{download:1}})
       }else if(path==='/x/player/playurl'){
-        body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({accept_quality:[64,16],quality:64,format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4',size:binary.length}]})
+        const hd=url.searchParams.get('qn')!=='16'
+        body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({accept_quality:[64,16],quality:hd?64:16,format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4'+(hd?'?hd':''),size:binary.length}]})
       }else if(path.startsWith('/share/video/')){
         const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{width:1920,height:1080,play_addr:{url_list:['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=fixture&ratio=720p&line=0']}}}
         body=Buffer.from('<script>window._ROUTER_DATA='+JSON.stringify({loaderData:{share:{videoInfoRes:{item_list:[item]}}}})+';</script>')
@@ -55,6 +56,12 @@ async function open(offline){
       }else if(/^\/demo(?:\.m3u8|\d+\.ts)$/.test(path))body=fs.readFileSync(dir+path)
       else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
+      // Simulate the 720P alternate header while the actual fixture decodes at 360P.
+      if(path==='/sample.mp4'&&url.search==='?hd'&&options.headers.Range==='bytes=0-16383'){
+        const at=binary.indexOf('tkhd')+80
+        if(at<80)throw Error('Fixture has no video track')
+        binary.writeUInt16BE(1280,at);binary.writeUInt16BE(720,at+4)
+      }
       const offset=Number(options.headers.Range?.match(/\d+/)?.[0]||0)
       const size=body.length
       const result=Readable.from((async function*(){
@@ -89,6 +96,7 @@ async function wait(id,ready){
 }
 async function close(){await app?.close();app=undefined}
 async function checkMenu(expected){
+  await page.locator('.play-menu [role=menuitemradio]').first().waitFor()
   const count=await page.locator('.play-menu').evaluate(menu=>{
     const box=menu.getBoundingClientRect()
     const icons=Array.from(menu.querySelectorAll('button > svg:first-child'))
@@ -255,7 +263,7 @@ try{
   assert.ok(ratios.length>=2&&ratios.every(r=>r==='1080p'))
   console.log('PASS initial and resumed transfers request best quality with old economy and lowest online preset')
   await key('settings').click()
-  await key('default-high').click()
+  await key('default-low').click()
   await key('nav-downloads').click()
   // Start with a completed download, then deliberately request the same episode online.
   for(const name of cases){
@@ -271,12 +279,16 @@ try{
     assert.equal(await page.evaluate(()=>document.querySelector('video').paused),true)
     assert.ok(Math.abs(await page.evaluate(()=>document.querySelector('video').currentTime)-2.4)<.35)
     if(name==='planet'){
-      await app.evaluate(()=>{globalThis.rejectQuality=true})
       await key('play-quality').click()
-      await checkMenu(3)
-      assert.doesNotMatch(await page.locator('.quality-menu').innerText(),/降档|省流/)
-      assert.equal(await key('stream-high').getAttribute('aria-checked'),'true')
-      await key('stream-low').click()
+      await checkMenu(2)
+      const options=await page.locator('.quality-menu').innerText()
+      assert.doesNotMatch(options,/降档|省流|1080|优先/)
+      assert.match(options,/720P/)
+      assert.match(options,/360P/)
+      assert.equal(await key('stream-high').count(),0)
+      assert.equal(await key('stream-low').getAttribute('aria-checked'),'true')
+      await app.evaluate(()=>{globalThis.rejectQuality=true})
+      await key('stream-medium').click()
       // A late event from the old source must not unlock a second switch.
       await page.locator('[data-key=play-quality]:disabled').waitFor()
       await page.evaluate(()=>document.querySelector('video').dispatchEvent(new Event('canplay')))
@@ -287,11 +299,31 @@ try{
         globalThis.releaseQuality()
       })
       await page.locator('.controls [role=alert]').waitFor()
-      assert.match(await key('play-quality').getAttribute('aria-label'),/偏好超清/)
+      assert.match(await key('play-quality').getAttribute('aria-label'),/当前 640 × 360/)
       assert.equal(await key('play-quality').innerText(),'640 × 360')
       assert.equal(await page.evaluate(()=>document.querySelector('video').paused),true)
       await app.evaluate(()=>{globalThis.rejectQuality=false})
-    }
+      // The menu header was 720P but this simulated CDN changes its mind when
+      // asked to play. The old paused stream must be restored without a false checkmark.
+      await key('play-quality').click()
+      await checkMenu(2)
+      await key('stream-medium').click()
+      await page.getByText('切换失败，已恢复原片源').waitFor()
+      await page.waitForFunction(()=>{
+        const v=document.querySelector('video')
+        return !v.seeking&&v.readyState>=2&&v.paused&&Math.abs(v.currentTime-2.4)<.35&&!document.querySelector('.screen .busy')
+      })
+      assert.equal(await key('play-quality').innerText(),'640 × 360')
+      console.log('PASS changed rendition rejected, paused original restored')
+    }else if(name==='qiuzhi'){
+      await key('play-quality').click()
+      await checkMenu(1)
+      assert.match(await page.locator('.quality-menu').innerText(),/360P/)
+      assert.doesNotMatch(await page.locator('.quality-menu').innerText(),/1080P|720P|540P/)
+      await page.keyboard.press('Escape')
+    }else assert.equal(await key('play-quality').count(),0)
+    assert.equal(await key('player-download').isDisabled(),true)
+    assert.equal(await key('player-download').innerText(),'已下载')
     await page.getByRole('button',{name:'播放',exact:true}).click()
     await page.waitForFunction(()=>document.querySelector('video')?.currentTime>2.7)
     await key('play-source').click()
@@ -344,6 +376,50 @@ try{
   assert.deepEqual(await app.evaluate(()=>globalThis.attempts),[])
   assert.equal(await page.locator('.download-row').count(),0)
   console.log('PASS offline read, seek, remove, zero network requests after restart')
+  await close()
+  await open(false)
+  page.on('pageerror',e=>errors.push(e.message))
+  await key('settings').click()
+  await key('default-low').click()
+  await key('nav-explore').click()
+  await key('grid-planet').click()
+  await key('play').click()
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.25)
+  const id=src.planet.id
+  const button=key('player-download')
+  assert.equal(await button.innerText(),'下载')
+  await page.mouse.move(475,360)
+  await page.getByRole('button',{name:'全屏',exact:true}).click()
+  await page.getByRole('button',{name:'退出全屏'}).waitFor()
+  await page.mouse.move(545,405)
+  await button.click()
+  await key('ok').waitFor()
+  await page.keyboard.press('Escape')
+  await key('ok').waitFor({state:'detached'})
+  assert.equal(await state(id),undefined)
+  assert.equal(await page.getByRole('button',{name:'退出全屏'}).count(),1)
+  await button.click()
+  await key('ok').click()
+  await page.waitForFunction(()=>/[1-9]\d*%/.test(document.querySelector('[data-key=player-download]')?.innerText))
+  assert.equal(await page.evaluate(()=>document.querySelector('video').paused),false)
+  await page.mouse.move(580,415)
+  await button.click()
+  await wait(id,j=>j.state==='paused')
+  await page.getByRole('button',{name:'继续下载',exact:true}).waitFor()
+  await button.click()
+  await wait(id,j=>j.state==='done')
+  await page.waitForFunction(()=>document.querySelector('[data-key=player-download]')?.textContent==='已下载')
+  assert.equal(await button.isDisabled(),true)
+  const qns=await app.evaluate(()=>globalThis.attempts.filter(x=>x[1].endsWith('/playurl')).map(x=>x[3]))
+  assert.deepEqual(qns,['16','80','80'])
+  assert.equal(await key('play-source').innerText(),'在线播放')
+  await key('play-source').click()
+  assert.equal(await key('use-offline').isDisabled(),false)
+  await key('use-offline').click()
+  await page.waitForFunction(()=>document.querySelector('.source-selector')?.innerText==='离线播放'&&document.querySelector('video')?.readyState>=2)
+  assert.equal(await button.isDisabled(),true)
+  assert.deepEqual(errors,[])
+  console.log('PASS fullscreen player download confirm, cancel, pause/resume, independent quality and offline playback',qns)
 } finally {
   await close()
   if(path.dirname(profile)===path.resolve('.tools') && path.basename(profile).startsWith('offline-qa-'))fs.rmSync(profile,{recursive:true,force:true,maxRetries:4})

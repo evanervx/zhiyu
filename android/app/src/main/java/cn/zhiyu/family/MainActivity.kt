@@ -108,10 +108,7 @@ class MainActivity:Activity(){
     private fun picker(id:String){
         if(!isTv() || selecting!=null){answer(id,"当前无法选择存储",false);return}
         selecting=id
-        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
-            .putExtra("android.content.extra.SHOW_ADVANCED",true)
+        val intent=Storage.folderIntent()
         try{startActivityForResult(intent,12)}
         catch(e:ActivityNotFoundException){
             selecting=null
@@ -124,21 +121,28 @@ class MainActivity:Activity(){
     }
     // Route quality changes to the existing resolver in the private catalogue WebView.
     // The foreground player keeps its current stream until validation succeeds.
-    private var activeId:String?=null
-    private var sourceNumber=0
+    @Volatile private var activeId:String?=null
+    @Volatile private var sourceNumber=0
+    @Volatile private var downloadRequest=0
     private var playerReply:ResultReceiver?=null
     private val sourceResolver=object:ResultReceiver(Handler(Looper.getMainLooper())){
         override fun onReceiveResult(resultCode:Int,data:Bundle?){
             val receiver=data?.getParcelable<ResultReceiver>("reply")?:return
             val video=data.getString("id")
             val quality=data.getString("quality")
-            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||quality !in listOf("high","medium","low")){
+            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||resultCode !in PlayerRequestCode.SOURCE..PlayerRequestCode.DOWNLOAD||quality !in listOf("high","medium","low")){
                 receiver.send(RESULT_CANCELED,null)
                 return
             }
             playerReply=receiver
-            event("source",JSONObject().put("request",++sourceNumber).put("id",video)
-                .put("mode","online").put("quality",quality))
+            val args=JSONObject().put("request",++sourceNumber).put("id",video).put("quality",quality)
+            downloadRequest=if(resultCode==PlayerRequestCode.DOWNLOAD)sourceNumber else 0
+            when(resultCode){
+                PlayerRequestCode.SOURCE -> event("source",args.put("mode","online"))
+                PlayerRequestCode.CHOICES -> event("choices",args.put("pixels",data.getString("pixels"))
+                    .put("variants",org.json.JSONArray(data.getString("variants")?:"[]")))
+                PlayerRequestCode.DOWNLOAD -> event("playerDownload",args)
+            }
         }
     }
     private fun deliverSource(p:JSONObject){
@@ -149,10 +153,15 @@ class MainActivity:Activity(){
         if(media!=null){
             Network.validate(video,media)
             result.putString("media",media.toString())
+        }else if(p.has("choices")){
+            result.putString("choices",p.getJSONArray("choices").toString())
+        }else if(p.optBoolean("queued")){
+            result.putBoolean("queued",true)
         }else result.putString("error",p.optString("error","片源暂不可用").take(90))
         runOnUiThread{
             if(!isDestroyed&&request==sourceNumber&&activeId==video){
-                playerReply?.send(if(media!=null)RESULT_OK else RESULT_CANCELED,result)
+                downloadRequest=0
+                playerReply?.send(if(result.containsKey("error"))RESULT_CANCELED else RESULT_OK,result)
                 playerReply=null
             }
         }
@@ -209,10 +218,15 @@ class MainActivity:Activity(){
                         "transferProgress" -> Transfers.progress()
                         "storage" -> Storage.info(c)
                         "choose" -> {runOnUiThread{picker(id)};return@execute}
+                        "sample" -> Network.sample(p.getString("id"),p.getString("url"))
                         "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
                         "play" -> {play(id,p);return@execute}
                         "switchSource" -> {deliverSource(p);null}
-                        "download" -> {Transfers.add(c,p.getString("id"),p.getJSONObject("media"),p.getString("volume"));null}
+                        "download" -> {
+                            val video=p.getString("id")
+                            if(p.has("request"))requireUser(activeId==video&&downloadRequest!=0&&p.getInt("request")==downloadRequest,"下载请求已失效")
+                            Transfers.add(c,video,p.getJSONObject("media"),p.getString("volume"));null
+                        }
                         "pause" -> {Transfers.pause(p.getString("id"));null}
                         "remove" -> {Transfers.remove(c,p.getString("id"));null}
                         "exit" -> {runOnUiThread{finish()};null}
@@ -239,7 +253,7 @@ class MainActivity:Activity(){
             }
         }
         if(requestCode==14){
-            playerReply=null;activeId=null
+            playerReply=null;activeId=null;downloadRequest=0
             data?.getStringExtra("id")?.let{v->
                 val time=data.getLongExtra("pos",0)
                 val duration=data.getLongExtra("duration",0)
@@ -266,7 +280,7 @@ class MainActivity:Activity(){
     override fun onBackPressed(){if(ready)event("back")else finish()}
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
     override fun onDestroy(){
-        playerReply=null;activeId=null
+        playerReply=null;activeId=null;downloadRequest=0
         official?.close();io.shutdownNow()
         if(::web.isInitialized){web.removeJavascriptInterface("ZhiyuAndroid");web.destroy()}
         super.onDestroy()

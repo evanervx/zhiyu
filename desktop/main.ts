@@ -3,7 +3,7 @@ import { createReadStream, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { guardMedia, metadata, prepare, readText, remote } from './http.ts'
+import { guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
 import { Library, rangeOf } from './library.ts'
 import {openProfile,readProfile,closeProfile} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
@@ -144,6 +144,7 @@ app.whenReady().then(()=>{
         case 'storage': return library.info()
         case 'text': return await metadata(p.url)
         case 'expand': return await metadata(p.url,true)
+        case 'sample': return await sample(p.id,p.url)
         case 'prepare': return await prepare(p.id,p.media)
         case 'play': return begin(p)
         case 'download': return library.add(p.id,p.media)

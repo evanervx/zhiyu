@@ -2,13 +2,16 @@ import React, { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
 import {ChevronLeft, Maximize, Minimize, Play, Pause, Volume2, VolumeX, RotateCcw, RotateCw, Wifi, HardDrive, ChevronDown, Check} from 'lucide-react'
 import {formatTime,art} from './catalog'
-import {call,errorMessage} from './bridge'
-import {levels,levelName,targetHeight,bufferedRanges} from './playback'
-import type {PlayerRequest,Kind,PlayMode,Quality} from './types'
-export type Session=PlayerRequest & {src:string;kind:Kind;channelId:string;autoplay?:boolean}
+import {call,errorMessage,getChoices} from './bridge'
+import {bufferedRanges} from './playback'
+import {StatusIcon,downloadAction,transferPercent} from './views'
+import type {PlayerRequest,Kind,PlayMode,Quality,Job,Choice} from './types'
+export type Session=PlayerRequest & {src:string;kind:Kind;channelId:string;autoplay?:boolean;expectedHeight?:number}
 interface Props {
   session:Session
-  offlineReady:boolean
+  job?:Job
+  download:()=>void
+  blocked:boolean
   resolve:(mode:PlayMode,quality:Quality,position:number)=>Promise<PlayerRequest>
   progress:(id:string,pos:number,duration:number)=>void
   leave:(reason?:string)=>void
@@ -25,15 +28,22 @@ function savedVolume(){
 type MenuKind='source'|'quality'
 function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
   item:Session;offlineReady:boolean;resolution:string;disabled:boolean
-  select:(mode:PlayMode,quality:Quality)=>void;reveal:()=>void
+  select:(mode:PlayMode,quality:Quality,expectedHeight?:number)=>void;reveal:()=>void
 }){
   const [open,setOpen]=useState<MenuKind>()
   const [online,setOnline]=useState(navigator.onLine)
   const root=useRef<HTMLDivElement>(null)
   const media=item.media
-  const editable=!!media&&!media.fixedQuality
+  const [choices,setChoices]=useState<Choice[]>()
+  const editable=!!media&&!media.fixedQuality&&!!media.variants?.length
   const actual=resolution||'读取中'
-  const level=item.quality
+  const level=media?.served||item.quality
+  useEffect(()=>{
+    if(open!=='quality'||!media?.variants||!resolution){setChoices(undefined);return}
+    let active=true
+    void getChoices(item.id,media.variants,level,resolution).then(rows=>{if(active)setChoices(rows)})
+    return ()=>{active=false}
+  },[open,item.id,media,level,resolution])
   const source=media?'在线播放':'离线播放'
   const toggle=(key:MenuKind)=>{setOpen(old=>old===key?undefined:key);reveal()}
   useEffect(()=>{
@@ -67,17 +77,17 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
       document.removeEventListener('focusin',outside)
       document.removeEventListener('keydown',keys,true)
     }
-  },[open])
-  const choose=(mode:PlayMode,q=level)=>{
+  },[open,choices])
+  const choose=(mode:PlayMode,q=level,expectedHeight?:number)=>{
     setOpen(undefined);reveal()
     if((mode==='online')===!!media&&q===level)return
-    select(mode,q)
+    select(mode,q,expectedHeight)
   }
   return <div ref={root} className="play-choices">
     <button data-key="play-source" className="source-selector" disabled={disabled} aria-label={'播放方式，'+source} aria-haspopup="menu" aria-expanded={open==='source'} onClick={()=>toggle('source')}>
       {media?<Wifi/>:<HardDrive/>}<span>{source}</span><ChevronDown/>
     </button>
-    {editable?<button data-key="play-quality" className="quality-selector" disabled={disabled} aria-label={'在线画质，当前 '+actual+'，偏好'+levelName[level]} aria-haspopup="menu" aria-expanded={open==='quality'} onClick={()=>toggle('quality')}>
+    {editable?<button data-key="play-quality" className="quality-selector" disabled={disabled||!resolution} aria-label={'在线画质，当前 '+actual} aria-haspopup="menu" aria-expanded={open==='quality'} onClick={()=>toggle('quality')}>
       <span className="resolution">{actual}</span><ChevronDown/>
     </button>:<span className="resolution fixed" title={media?'该片源只提供一种画质':'离线文件保持下载时的画质'}>{actual}</span>}
     {open==='source'&&<div className="play-menu" role="menu" aria-label="播放方式">
@@ -91,18 +101,27 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
     </div>}
     {open==='quality'&&editable&&<div className="play-menu quality-menu" role="menu" aria-label="在线画质">
       <strong>在线画质 <small>当前 {actual}</small></strong>
-      {levels.map(q=>{
-        const wanted=targetHeight(item.site,q)
-        return <button key={q} data-key={'stream-'+q} role="menuitemradio" aria-checked={level===q} onClick={()=>choose('online',q)}>
-          {levelName[q]}<small>{wanted?wanted+'P 优先':'按片源选择'}</small>{level===q&&<Check/>}
+      {!choices?<p role="status">正在核对画质…</p>:choices.map(row=>
+        <button key={row.key} data-key={'stream-'+row.key} role="menuitemradio" aria-checked={row.current} onClick={()=>choose('online',row.key,row.height)}>
+          {row.label}<small>{row.detail}</small>{row.current&&<Check/>}
         </button>
-      })}
-      <p>仅影响本次播放，下载自动选最高画质。</p>
+      )}
+      {choices&&<p>{choices.length<2?'当前仅确认这一档画质。':'仅影响本次播放，下载自动选最高画质。'}</p>}
     </div>}
   </div>
 }
 
-export function Player({session,offlineReady,resolve,progress,leave}:Props){
+function PlayerDownload({job,download,disabled}:{job?:Job;download:()=>void;disabled:boolean}){
+  const pct=job?.state==='running'?transferPercent(job):undefined
+  const label=job?.state==='done'?'已下载':downloadAction(job)
+  const text=!job?'下载':({running:pct===undefined?'下载中':pct+'%',queued:'等待中',paused:'继续',failed:'重试',done:'已下载',missing:'不可用'})[job.state]
+  return <button className="player-download" data-key="player-download" title={job?.error||label}
+    aria-label={label+(pct!==undefined?'，已下载 '+pct+'%':'')} disabled={disabled||job?.state==='done'} onClick={download}>
+    <StatusIcon job={job}/><span>{text}</span>
+  </button>
+}
+
+export function Player({session,job,download,blocked,resolve,progress,leave}:Props){
   const [s,setSession]=useState(session)
   const ref=useRef<HTMLVideoElement>(null)
   const root=useRef<HTMLDivElement>(null)
@@ -138,7 +157,7 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
     setWarning('');setResolution('');setRanges([])
     setWait(true);setSession(next);reveal()
   }
-  async function switchTo(mode:PlayMode,quality:Quality){
+  async function switchTo(mode:PlayMode,quality:Quality,expectedHeight?:number){
     const v=ref.current
     if(!v||replacing.current)return
     const position=v.currentTime||time
@@ -151,11 +170,12 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
     try{
       const request=await resolve(mode,quality,position)
       if(!mounted.current)return
+      if(expectedHeight&&request.media?.served&&request.media.served!==quality)throw Error('该画质已不可用，已保留原播放')
       const result=await call('play',request)
       if(!mounted.current)return
       if(!result.src||!result.kind)throw Error('未能打开片源')
       previous.current=old
-      changeStream({...request,channelId:s.channelId,src:result.src,kind:result.kind,autoplay})
+      changeStream({...request,channelId:s.channelId,src:result.src,kind:result.kind,autoplay,expectedHeight})
     }catch(e){
       if(!mounted.current)return
       settled()
@@ -266,6 +286,10 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
     video.volume=sound.level/100
     video.muted=sound.muted
     const loaded=()=>{
+      if(failed||!alive)return
+      // The platform can change variants between opening the menu and selecting one.
+      if(previous.current&&s.expectedHeight&&video.videoWidth&&video.videoHeight&&
+        Math.min(video.videoWidth,video.videoHeight)!==s.expectedHeight){fail();return}
       dimensions()
       if(!started){
         if(s.position>0&&Number.isFinite(video.duration))video.currentTime=Math.min(s.position,Math.max(0,video.duration-.3))
@@ -284,7 +308,7 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
       if(t>0 && Date.now()-lastReport>3500){actions.current.progress(s.id,t,d);lastReport=Date.now()}
     }
     const onKey=(e:KeyboardEvent)=>{
-      if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||root.current?.querySelector('.play-menu'))return
+      if(document.querySelector('.veil')||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||root.current?.querySelector('.play-menu'))return
       const target=e.target
       if(e.key==='Escape'||e.key==='Backspace'||e.key==='BrowserBack'){
         if(!e.repeat&&!changing.current){
@@ -354,7 +378,7 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
       video.pause();engine?.destroy();video.removeAttribute('src');video.load()
     }
   },[s])
-  return <div className={'screen '+(show||paused?'':'quiet')} ref={root} onMouseMove={reveal} role="dialog" aria-label="播放器">
+  return <div className={'screen '+(show||paused?'':'quiet')} ref={root} inert={blocked||undefined} onMouseMove={reveal} role="dialog" aria-label="播放器">
     <div className="screen-back" style={{backgroundImage:'url('+art(s.channelId)+')'}}/>
     <video ref={ref} playsInline onPlaying={()=>{setWait(false);setPaused(false);reveal()}} onWaiting={()=>setWait(true)}
       onPause={()=>setPaused(true)} onCanPlay={()=>setWait(false)} onClick={toggle} onDoubleClick={fullscreen} onEnded={()=>leave()}/>
@@ -375,7 +399,8 @@ export function Player({session,offlineReady,resolve,progress,leave}:Props){
         <button aria-label="后退 10 秒" onClick={()=>seek(-10)}><RotateCcw/></button>
         <button aria-label="前进 10 秒" onClick={()=>seek(10)}><RotateCw/></button>
         <span className="play-time">{formatTime(time)} / {formatTime(end)}</span><div className="spacer"/>
-        <PlaybackChoices item={s} offlineReady={offlineReady} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}/>
+        <PlayerDownload job={job} download={download} disabled={switching||!s.media||!s.canOnline}/>
+        <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}/>
         <div className="volume">
           <button aria-label={sound.muted?'开启声音':'静音'} title={sound.muted?'开启声音 (M)':'静音 (M)'} onClick={mute}>{sound.muted?<VolumeX/>:<Volume2/>}</button>
           <input aria-label="音量" aria-valuetext={level+'%'} type="range" min={0} max={100} step={1} value={level} onChange={e=>adjust(+e.target.value)}/>

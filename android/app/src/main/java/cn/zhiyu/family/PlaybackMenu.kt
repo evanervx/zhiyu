@@ -11,9 +11,10 @@ import android.view.View
 import android.view.Window
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
 
 // One set of focusable actions for a remote or a touchscreen.
-internal class PlaybackMenu(private val host:Activity,private val select:(String)->Unit){
+internal class PlaybackMenu(private val host:Activity,private val select:(String,Int)->Unit){
     private val gold=0xffffcd80.toInt()
     private val idle=0xff172231.toInt()
     private var dialog:Dialog?=null
@@ -28,7 +29,7 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         addState(intArrayOf(android.R.attr.state_pressed),rounded(0xff374250.toInt(),true))
         addState(intArrayOf(),rounded(normal))
     }
-    val button=TextView(host).apply{
+    private fun control()=TextView(host).apply{
         textSize=13f
         gravity=Gravity.CENTER
         isSingleLine=true
@@ -37,15 +38,20 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         setPadding(dp(9),0,dp(9),0)
         background=focusable(0x66000000)
     }
-    fun refresh(online:Boolean,quality:String?,pixels:String,busy:Boolean){
+    val button=control()
+    val download=control().apply{
+        setTextColor(Color.WHITE)
+        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.download,0,0,0)
+        compoundDrawablePadding=dp(5)
+    }
+    fun refresh(online:Boolean,pixels:String,busy:Boolean,checking:Boolean){
         val mode=if(online)"在线" else "离线"
-        val preset=when(quality){"high"->"超清";"medium"->"高清";"low"->"标清";else->""}
         button.isEnabled=!busy
-        button.text=if(busy)"正在切换…" else mode+(if(pixels.isEmpty())"" else "  "+pixels)+"  ▾"
-        button.contentDescription=if(busy)"正在切换" else "切换播放方式与画质，"+mode+"播放 "+pixels+if(online&&preset.isNotEmpty())" 偏好"+preset else ""
+        button.text=if(checking)"正在核对画质…" else if(busy)"正在切换…" else mode+(if(pixels.isEmpty())"" else "  "+pixels)+"  ▾"
+        button.contentDescription=if(busy||checking)button.text else "切换播放方式与画质，"+mode+"播放 "+pixels
     }
     fun dismiss(){dialog?.dismiss();dialog=null}
-    fun show(online:Boolean,quality:String,site:String,pixels:String,canOnline:Boolean,canOffline:Boolean,fixed:Boolean){
+    fun show(online:Boolean,quality:String,pixels:String,canOnline:Boolean,canOffline:Boolean,choices:JSONArray){
         if(dialog?.isShowing==true||!button.isEnabled||host.isFinishing||host.isDestroyed)return
         val box=Dialog(host)
         dialog=box
@@ -62,7 +68,7 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
             setPadding(dp(12),dp(3),dp(12),dp(10))
         })
         var chosen:View?=null
-        fun option(key:String,title:String,checked:Boolean,enabled:Boolean){
+        fun option(key:String,title:String,checked:Boolean,enabled:Boolean,height:Int=0){
             val row=TextView(host).apply{
                 textSize=15f;gravity=Gravity.CENTER_VERTICAL
                 text=title+if(checked)"    ✓" else ""
@@ -73,18 +79,20 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
                 isFocusable=enabled;isEnabled=enabled
                 // Some TV boxes open dialogs in touch mode, consuming the first arrow key.
                 if(host.isTv()&&enabled)isFocusableInTouchMode=true
-                setOnClickListener{box.dismiss();if(!checked&&enabled)select(key)}
+                setOnClickListener{box.dismiss();if(!checked&&enabled)select(key,height)}
             }
             list.addView(row,LinearLayout.LayoutParams(-1,dp(if(host.resources.configuration.screenHeightDp<360)42 else 48)))
             if(checked)chosen=row
         }
         option("offline","离线播放"+if(canOffline||!online)"" else "    暂无下载",!online,canOffline||!online)
-        if(!canOnline||fixed){
-            option("high",if(canOnline)"在线播放    片源仅一档" else "在线播放    无片源",online,canOnline)
-        }else{
-            for((key,level,h)in listOf(Triple("high","超清",1080),Triple("medium","高清",720),Triple("low","标清",if(site=="douyin")540 else 360))){
-                val pixelsHint=if(site=="cctv")"" else "    "+h+"P 优先"
-                option(key,"在线   "+level+pixelsHint,online&&quality==key,true)
+        if(!online||!canOnline||choices.length()==0){
+            val hint=if(!canOnline)"    无片源" else if(online)"    当前画质" else ""
+            option(quality,"在线播放"+hint,online,canOnline)
+        }else for(i in 0 until choices.length()){
+            val row=choices.getJSONObject(i)
+            val key=row.optString("key")
+            if(key in listOf("high","medium","low")){
+                option(key,"在线   "+row.getString("label")+"    "+row.getString("detail"),row.optBoolean("current"),true,row.optInt("height"))
             }
         }
         list.addView(TextView(host).apply{

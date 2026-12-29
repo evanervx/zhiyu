@@ -97,7 +97,7 @@ internal object Network {
         requireUser(site=="bili"||site=="douyin","此来源不支持预检")
         return try{
             val source=media.getString("url")
-            open(source,site,probe=true).use{
+            open(source,site,probe=16).use{
                 val type=it.header("Content-Type").orEmpty().lowercase()
                 requireUser(site!="douyin"||!type.startsWith("text/")&&!type.startsWith("application/json"),"平台暂未提供此视频")
                 if(it.request.url.host in deliveryHosts)source else it.request.url.toString()
@@ -119,15 +119,28 @@ internal object Network {
         }
         throw Notice("链接重定向过多")
     }.build()
-    fun open(url:String, site:String,offset:Long=0,shortLink:Boolean=false,probe:Boolean=false,onCall:((okhttp3.Call)->Unit)?=null):Response {
+    fun sample(id:String,url:String):String{
+        val address=url.toHttpUrl()
+        val site=if(id.startsWith("BV"))"bili" else "douyin"
+        val supported=if(site=="bili")address.encodedPath.endsWith(".mp4")
+            else address.host=="aweme.snssdk.com"&&address.encodedPath=="/aweme/v1/playwm/"
+        requireUser(validId(id)&&!id.startsWith("VIDE")&&supported,"不支持检测该视频地址")
+        val limit=16384
+        return open(url,site,probe=limit).use{
+            android.util.Base64.encodeToString(it.peekBody(limit.toLong()).bytes(),android.util.Base64.NO_WRAP)
+        }
+    }
+    fun open(url:String, site:String,offset:Long=0,shortLink:Boolean=false,probe:Int=0,onCall:((okhttp3.Call)->Unit)?=null):Response {
+        val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5)
         var address=url.toHttpUrl()
         var previous:HttpUrl?=null
         repeat(7){i->
             if((i>0 || !shortLink)&&!deliveryRedirect(previous,address,site))check(address,site)
             val request=Request.Builder().url(address)
                 .header("User-Agent",agent(site)).header("Referer",referer(site))
-            if(probe)request.header("Range","bytes=0-15") else if(offset>0)request.header("Range","bytes="+offset+"-")
+            if(probe>0)request.header("Range","bytes=0-"+(probe-1)) else if(offset>0)request.header("Range","bytes="+offset+"-")
             val call=client.newCall(request.build())
+            if(probe>16)call.timeout().deadlineNanoTime(deadline)
             onCall?.invoke(call)
             val res=call.execute()
             if(res.isRedirect){
