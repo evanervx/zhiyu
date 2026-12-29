@@ -53,7 +53,8 @@ internal class Entry(val row:JSONObject) {
         return data
     }
 }
-internal data class LocalVideo(val uri:Uri,val hls:Boolean,val audio:Uri?=null,val split:Long=0,val total:Long=0){
+internal data class LocalVideo(val uri:Uri,val hls:Boolean,val audio:Uri?=null,val split:Long=0,val total:Long=0,
+                              val storedSegments:Uri?=null){
     companion object {
         fun online(media:JSONObject):LocalVideo{
             val kind=media.getString("kind")
@@ -162,7 +163,7 @@ internal object Transfers {
         return playbackSource(j,doc)
     }
     internal fun playbackSource(j:Entry,doc:DocumentFile):LocalVideo {
-        if(j.mp4)return LocalVideo(doc.uri,false)
+        if(j.mp4)return LocalVideo(doc.uri,false,total=j.bytes)
         if(j.kind=="dash"){
             requireUser(j.split>0&&j.split<j.bytes&&j.total==j.bytes,"离线音视频索引不完整")
             return LocalVideo(doc.uri,false,doc.uri,j.split,j.bytes)
@@ -180,7 +181,8 @@ internal object Transfers {
             }
             append("#EXT-X-ENDLIST\n")
         }
-        return LocalVideo(Uri.parse("data:application/vnd.apple.mpegurl;base64,"+Base64.encodeToString(playlist.toByteArray(),Base64.NO_WRAP)),true)
+        return LocalVideo(Uri.parse("data:application/vnd.apple.mpegurl;base64,"+Base64.encodeToString(playlist.toByteArray(),Base64.NO_WRAP)),true,
+            total=j.bytes,storedSegments=doc.uri)
     }
     @Synchronized fun status(id:String)=entries[id]?.snapshot(false)
     @Synchronized fun hasDownload(id:String)=entries[id]?.state=="done"

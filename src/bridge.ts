@@ -8,8 +8,9 @@ import {biliAccountRequest} from './platform.ts'
 type ResponseCallback = (id:string, ok:boolean, data:any)=>void
 declare global{
   interface Window {
+    zhiyuBooted?:()=>void
     ZhiyuDesktop?: {call:Call}
-    ZhiyuAndroid?: {invoke:(id:string, method:string,args:string)=>void; target:()=>Target; keyboard?:()=>void}
+    ZhiyuAndroid?: {invoke:(id:string, method:string,args:string)=>void; target:()=>Target; keyboard?:()=>void; casting?:()=>boolean; castMenu?:()=>void}
     zhiyuResult?:ResponseCallback
     zhiyuEvent?:(event:NativeEvent)=>void
   }

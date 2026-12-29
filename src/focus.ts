@@ -70,11 +70,11 @@ export function move(direction:string) {
   const row=best.closest<HTMLElement>('.rack')
   if(row) {
     const card=best.getBoundingClientRect(), rect=row.getBoundingClientRect()
-    if(card.right>rect.right-6)row.scrollBy({left:card.right-rect.right+14,behavior:'auto'})
-    if(card.left<rect.left+6)row.scrollBy({left:card.left-rect.left-14,behavior:'auto'})
+    if(card.right>rect.right-6)row.scrollLeft+=card.right-rect.right+14
+    if(card.left<rect.left+6)row.scrollLeft+=card.left-rect.left-14
   }
   const rect=best.getBoundingClientRect()
-  if(best.closest('.nav,.topline,.hero-actions,.pager'))window.scrollTo({top:0,behavior:'auto'})
-  else if(target==='tv'&&best.closest('.home-first'))window.scrollTo({top:0,behavior:'auto'})
+  if(best.closest('.nav,.topline,.hero-actions,.pager'))window.scrollTo(0,0)
+  else if(target==='tv'&&best.closest('.home-first'))window.scrollTo(0,0)
   else if(rect.top<72||rect.bottom>window.innerHeight-45||best.closest('.scroller,.chips,.dialog'))best.scrollIntoView({block:'nearest',inline:'nearest',behavior:'auto'})
 }

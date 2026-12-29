@@ -7,7 +7,11 @@ export async function render(browser,width,height,mode,log){
   page.on('pageerror',e=>log.push(e.message))
   await page.addInitScript(target=>{
     const disk={target,writable:target!=='tv',volume:target==='tv'?'':'internal',label:target==='tv'?'请选择 U 盘':'本机存储',free:4e9,canChoose:target==='tv'}
-    window.ZhiyuAndroid={target:()=>target,invoke:(id,method,param)=>{
+    window.ZhiyuAndroid={target:()=>target,...(target==='windows'?{}:{
+      startup:state=>(window.testStartup||=[]).push(state),
+      casting:()=>window.testCasting===true,
+      castMenu:()=>{window.testCastOpened=true}
+    }),invoke:(id,method,param)=>{
       const data=method==='jobs'?[]:method==='storage'?disk:null
       setTimeout(()=>window.zhiyuResult(id,true,data),10)
     }}

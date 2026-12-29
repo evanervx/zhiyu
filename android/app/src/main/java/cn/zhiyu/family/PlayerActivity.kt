@@ -63,12 +63,96 @@ class PlayerActivity:Activity() {
     private var pixels=""
     private var generation=0
     private var switching=false
+    private var castButton:ImageButton?=null
+    private var picker:CastPicker?=null
+    private var remote:CastPanel?=null
+    private var castPosition:CastState?=null
+    private var changeOnTv=false
+    private var keepCasting=false
+    private var casting=false
+    private fun castItem():CastItem?{
+        val stream=current?:return null
+        val m=stream.media
+        if(m?.optBoolean("exclusive")==true)return null
+        val dash=m?.optJSONObject("dash")
+        val duration=player?.duration?.coerceAtLeast(0)?:0
+        val size=player?.videoFormat?.takeIf{it.width>0&&it.height>0}
+        val dimensions=pixels.ifEmpty{if(size!=null)"${size.width} × ${size.height}" else ""}
+        return CastItem(id,intent.getStringExtra("title").orEmpty(),stream.source,m?.getString("site"),duration,dimensions,
+            dash?.optJSONObject("video")?.optLong("bytes")?:0,dash?.optJSONObject("audio")?.optLong("bytes")?:0)
+    }
+    private fun chooseTelevision(){
+        if(!prepared||switching||action!=0||casting||isTv()||picker!=null)return
+        val p=player?:return
+        val item=castItem()?:return
+        // Keep short clips from ending while the user looks for a receiver.
+        val play=p.playWhenReady
+        p.pause()
+        picker=CastPicker(this){target->
+            picker=null
+            if(!started||isFinishing||isDestroyed||player!==p||!prepared||switching||casting)return@CastPicker
+            if(target!=null)Casting.begin(this,target,item,p.currentPosition.coerceAtLeast(0),play)
+            else if(play)p.play()
+        }.also{it.show()}
+    }
+    private val castListener=object:CastListener{
+        override fun changed(snapshot:CastSnapshot){
+            if(snapshot.item.id!=id||!prepared||isFinishing||isDestroyed||keepCasting)return
+            castPosition=snapshot.state
+            if(!casting){
+                casting=true
+                player?.pause()
+                view.keepScreenOn=false
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                view.hideController()
+            }
+            if(!started)return
+            val controls=remote?:CastPanel(this@PlayerActivity,{
+                keepCasting=true
+                finish()
+            },::chooseSource).also{remote=it}
+            controls.update(snapshot)
+        }
+        override fun stopped(snapshot:CastSnapshot,reason:String?){
+            if(snapshot.item.id!=id||isFinishing||isDestroyed||keepCasting)return
+            casting=false
+            changeOnTv=false
+            remote?.dismiss();remote=null
+            val s=snapshot.state
+            castPosition=null
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            view.keepScreenOn=true
+            player?.seekTo(s.position)
+            if(s.ended&&s.duration>0&&s.position>=s.duration-3000){
+                castPosition=s;finish();return
+            }
+            // Do not start audible playback in the background after a disconnect.
+            if(started&&!s.ended&&s.playing)player?.play()
+            view.showController()
+        }
+    }
+    private fun followCast(){
+        val existing=Casting.current?:return
+        val item=castItem()?:return
+        if(existing.item.id==id&&!changeOnTv){
+            castListener.changed(existing);return
+        }
+        val position=if(changeOnTv)existing.state.position else player?.currentPosition?.coerceAtLeast(0)?:0L
+        val play=!changeOnTv||existing.state.playing
+        changeOnTv=false
+        Casting.replace(item,position,play)
+    }
     private val timeout=Runnable{if(!prepared)playbackFailure("加载时间过长，请稍后重试")}
     private val switchTimeout=Runnable{if(switching&&backup==null)rejectChange("获取片源超时，已保留原播放")}
     private fun updateMenu(){
         val item=current?:return
         menu.refresh(item.media!=null,pixels,switching||action!=0,action==PlayerRequestCode.CHOICES)
         val exclusive=item.media?.optBoolean("exclusive")==true
+        castButton?.apply{
+            visibility=if(exclusive)View.GONE else View.VISIBLE
+            isEnabled=prepared&&!switching&&action==0
+            alpha=if(isEnabled)1f else 0.48f
+        }
         menu.download.visibility=if(exclusive)View.GONE else View.VISIBLE
         download.update(prepared&&!switching&&action==0&&item.media!=null&&!exclusive,action==PlayerRequestCode.DOWNLOAD)
     }
@@ -173,7 +257,12 @@ class PlayerActivity:Activity() {
         val p=player?:return
         val previous=current?:return
         handler.removeCallbacks(switchTimeout)
-        backup=Restore(previous,p.currentPosition.coerceAtLeast(0L),p.playWhenReady)
+        if(casting&&next.media?.optBoolean("exclusive")==true){
+            rejectChange("该节目仅支持本机播放");return
+        }
+        val state=castPosition
+        changeOnTv=casting
+        backup=Restore(previous,state?.position?:p.currentPosition.coerceAtLeast(0L),state?.playing?:p.playWhenReady)
         replace(next,backup!!.position,backup!!.autoplay)
     }
     private fun replace(next:Stream,position:Long,autoplay:Boolean){
@@ -189,6 +278,7 @@ class PlayerActivity:Activity() {
     private fun playbackFailure(message:String){
         if(isDestroyed||isFinishing)return
         val restore=backup
+        changeOnTv=false
         if(restore==null){stopWith(message);return}
         backup=null
         handler.removeCallbacks(timeout)
@@ -268,6 +358,16 @@ class PlayerActivity:Activity() {
                 actions.layoutParams=layout
             }
         }
+        if(!isTv()){
+            castButton=ImageButton(this).apply{
+                setImageResource(R.drawable.cast_screen)
+                setBackgroundColor(Color.TRANSPARENT)
+                contentDescription="投屏到电视"
+                isEnabled=false;alpha=0.48f
+                setOnClickListener{chooseTelevision()}
+            }
+            top.addView(castButton,dp(48),dp(48))
+        }
         if(!isTv())top.addView(ImageButton(this).apply{
             setImageResource(R.drawable.rotate_screen)
             setBackgroundColor(Color.TRANSPARENT)
@@ -281,6 +381,7 @@ class PlayerActivity:Activity() {
         if(isTv())view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility=View.GONE
         root.addView(top,FrameLayout.LayoutParams(-1,dp(72),Gravity.TOP))
         setContentView(root)
+        if(!isTv())Casting.listen(castListener)
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener {
             top.visibility=it;actions.visibility=it;download.show(it==View.VISIBLE)
         })
@@ -366,6 +467,7 @@ class PlayerActivity:Activity() {
                 prepared=true;handler.removeCallbacks(timeout)
                 backup=null;switching=false
                 updateMenu()
+                if(!isTv())followCast()
             }
             override fun onVideoSizeChanged(videoSize:VideoSize){
                 if(player!==engine||videoSize.width<=0||videoSize.height<=0)return
@@ -382,7 +484,7 @@ class PlayerActivity:Activity() {
             override fun onPlaybackStateChanged(state:Int){
                 if(player!==engine)return
                 if(state==Player.STATE_READY)ready()
-                if(state==Player.STATE_ENDED)finish()
+                if(state==Player.STATE_ENDED&&!casting)finish()
             }
         })
         if(source.audio!=null)engine.setMediaSource(source.paired(data),position)
@@ -390,9 +492,10 @@ class PlayerActivity:Activity() {
             val item=MediaItem.Builder().setUri(source.uri).setMimeType(if(source.hls)MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4).build()
             engine.setMediaItem(item,position)
         }
-        engine.prepare();engine.playWhenReady=autoplay&&started
+        engine.prepare();engine.playWhenReady=autoplay&&started&&Casting.current==null
     }
     override fun dispatchKeyEvent(e:KeyEvent):Boolean{
+        if(casting)return super.dispatchKeyEvent(e)
         val p=player ?: return super.dispatchKeyEvent(e)
         when(e.keyCode){
             KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->{
@@ -425,23 +528,26 @@ class PlayerActivity:Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==PlayerDownload.PICK_USB&&resultCode==RESULT_OK)download.folderSelected(data)
     }
-    override fun onSaveInstanceState(out:Bundle){out.putLong("pos",player?.currentPosition?:0L);super.onSaveInstanceState(out)}
+    override fun onSaveInstanceState(out:Bundle){out.putLong("pos",castPosition?.position?:player?.currentPosition?:0L);super.onSaveInstanceState(out)}
     private fun stopWith(text:String){failed=text;finish()}
     override fun finish(){
         if(::id.isInitialized){
             val p=player
-            setResult(RESULT_OK, Intent().putExtra("id",id).putExtra("pos",p?.currentPosition?:0L)
-                .putExtra("duration",p?.duration?:0L).putExtra("error",failed))
+            setResult(RESULT_OK, Intent().putExtra("id",id).putExtra("pos",castPosition?.position?:p?.currentPosition?:0L)
+                .putExtra("duration",castPosition?.duration?:p?.duration?:0L).putExtra("error",failed))
         }
         super.finish()
     }
     override fun onWindowFocusChanged(focus:Boolean){super.onWindowFocusChanged(focus);if(focus)immersive()}
     override fun onStart(){
         super.onStart();started=true
+        if(prepared&&casting)Casting.current?.let(castListener::changed)
         if(resumeAfterPicker){resumeAfterPicker=false;player?.play()}
     }
     override fun onStop(){started=false;player?.pause();super.onStop()}
     override fun onDestroy(){
+        Casting.remove(castListener)
+        picker?.dismiss();remote?.dismiss()
         generation++
         handler.removeCallbacksAndMessages(null);io.shutdownNow()
         if(::download.isInitialized)download.dismiss()

@@ -140,7 +140,7 @@ export async function refreshStats(s:Selection,valid:()=>boolean=()=>true,automa
       }
     }
   }else throw Error('暂不支持更新此来源')
-  if(!Object.values(data).some(v=>v!=null))throw Error('平台暂未提供节目数据')
+  if(!Object.keys(data).some(k=>data[k as keyof VideoStats]!=null))throw Error('平台暂未提供节目数据')
   if(valid())updateStats([{id:e.id,title:e.title,...data}])
 }
 

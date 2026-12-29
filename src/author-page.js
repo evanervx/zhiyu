@@ -86,13 +86,13 @@ export function readAuthor({site, profile, advance = false, pictures = false}) {
 // Only enter the public collection tab alongside this author's "作品".
 // No global search, account controls, arbitrary links or popup dismissal.
 export function readCollections({profile,advance}){
-  const empty={rows:[],collections:[]}
+  const empty=status=>({rows:[],collections:[],status})
   if(location.origin!=='https://www.douyin.com'||!/^MS4w[\w-]{20,160}$/.test(profile)||
-      location.pathname.replace(/\/$/,'')!=='/user/'+profile)return {...empty,status:'unrelated'}
+      location.pathname.replace(/\/$/,'')!=='/user/'+profile)return empty('unrelated')
   const text=document.title+' '+(document.body?.innerText||'').slice(0,90000)
-  if(/安全验证|访问(?:过于|太)?频繁|请先完成验证|验证码中间页|请完成下列验证|拖动滑块/.test(text))return {...empty,status:'blocked'}
+  if(/安全验证|访问(?:过于|太)?频繁|请先完成验证|验证码中间页|请完成下列验证|拖动滑块/.test(text))return empty('blocked')
   if([...document.querySelectorAll('[id^="login-full-panel"],[role="dialog"]')].some(e=>e.getClientRects().length))
-    return {...empty,status:'limited'}
+    return empty('limited')
   const collections=[]
   const seen=new Set()
   for(const a of document.querySelectorAll('a[href*="/collection/"]')){
@@ -118,12 +118,12 @@ export function readCollections({profile,advance}){
       const b=tab.getBoundingClientRect()
       if(tab.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))){
         tab.click()
-        return {...empty,status:'waiting'}
+        return empty('waiting')
       }
     }
-    return {...empty,status:'unrelated'}
+    return empty('unrelated')
   }
-  return {...empty,status:'waiting'}
+  return empty('waiting')
 }
 
 // A series update stays on one chosen work. Only take episode links in its labelled

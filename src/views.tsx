@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo, useSyncExternalStore } from 'react'
 import {Home, WifiOff, Compass, Bookmark, ArrowDownToLine, Search, Settings2, Play, ChevronRight, ChevronLeft, ChevronDown,
-  ListVideo, Check, Download, Pause, BookmarkCheck, HardDrive, Usb, RefreshCw,
+  ListVideo, Check, Download, Pause, BookmarkCheck, HardDrive, Usb, RefreshCw, Cast,
   Trash2, Plus, RotateCcw, X, CloudOff, CircleCheck, Star, Link2, Clock3, Film, Ellipsis} from 'lucide-react'
 import {AvailabilityLabel,PageStats,VideoLine,useAvailability,useStats} from './video-details'
 import {target} from './bridge'
@@ -8,6 +8,7 @@ import {accessRevision,localCover,statusFor,subscribeStats} from './video-data'
 import {labels,art,artwork,thumb,topics,featuredCopy,formatTime,metric,programs,channels} from './catalog'
 import type {UploadDisplay} from './use-uploads'
 import {postCount} from './uploads'
+import {twoDigits} from './media'
 import {siteOf,siteShort,sitesOf,sourceText} from './sources'
 import {rememberPicture, storedPicture} from './pictures'
 import {focusKey} from './focus'
@@ -23,11 +24,18 @@ type Action=()=>void
 export const MiniBack=({back}:{back:Action})=><button data-key="go-back" className="round back" aria-label="返回" onClick={back}><ChevronLeft/></button>
 export function Header({page,go,back,pending,offline}:{page:Page;go:(p:Page)=>void;back:Action;pending:number;offline:boolean}){
   const inner=page==='detail'||page==='settings'||page==='search'||page==='manage'
+  const [casting,setCasting]=useState(()=>!!window.ZhiyuAndroid?.casting?.())
+  useEffect(()=>{
+    const sync=()=>setCasting(!!window.ZhiyuAndroid?.casting?.())
+    window.addEventListener('zhiyu-cast',sync)
+    return ()=>window.removeEventListener('zhiyu-cast',sync)
+  },[])
   return <header className={'topline '+(inner?'inner':'')}>
     {inner&&<MiniBack back={back}/>}
     <button className="brand" aria-label="知屿首页" data-key="brand" onClick={()=>go('home')}><img src="logo.svg" alt=""/><b>知屿</b></button>
     <nav className="nav">{routes.map(([key,title,Icon])=><button key={key} data-key={'nav-'+key} aria-current={page===key?'page':undefined} onClick={()=>go(key)}><span className="navicon"><Icon/></span>{title}{key==='downloads'&&pending>0&&<i className="dot"/>}</button>)}</nav>
     <div className="toolbar">
+      {window.ZhiyuAndroid?.castMenu&&(tv?page==='home':casting)&&<button className="round cast-entry" data-key="cast" aria-label={tv?'接收投屏':'投屏控制'} title={tv?'接收投屏':'投屏控制'} onClick={()=>window.ZhiyuAndroid?.castMenu?.()}><Cast/>{tv&&<span>接收投屏</span>}</button>}
       {offline&&page!=='downloads'&&page!=='manage'&&page!=='settings'&&<button className="offline" data-key="offline-downloads" title="已离线，查看下载" aria-label="已离线，查看下载" onClick={()=>go('downloads')}><WifiOff/><span>已离线</span></button>}
       <button className="round" data-key="search" aria-label="搜索" onClick={()=>go('search')}><Search/></button>
       <button className="round" data-key="settings" aria-label="设置" onClick={()=>go('settings')}><Settings2/></button>
@@ -160,7 +168,12 @@ export function Shelf({name,more,children,first}:{name:string;more?:Action;child
   const scroller=useRef<HTMLDivElement>(null)
   const [side,setSide]=useState([false,false])
   function sync(){const x=scroller.current;if(x)setSide([x.scrollLeft>10,x.scrollWidth-x.clientWidth-x.scrollLeft>10])}
-  function nudge(dir:number){const x=scroller.current;if(!x)return;x.scrollBy({left:dir*x.clientWidth,behavior:'smooth'})}
+  function nudge(dir:number){
+    const x=scroller.current
+    if(!x)return
+    if(x.scrollBy)x.scrollBy({left:dir*x.clientWidth,behavior:'smooth'})
+    else x.scrollLeft+=dir*x.clientWidth
+  }
   useEffect(()=>{sync();window.addEventListener('resize',sync);return ()=>window.removeEventListener('resize',sync)},[children])
   return <section className={'shelf '+(first?'home-first':'')}>
     <div className="line"><h2>{name}</h2>{more&&<button className="link" data-key={'more-'+name} onClick={more}>查看全部<ChevronRight/></button>}</div>
@@ -390,7 +403,7 @@ export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
             <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
               <EpisodePic ep={ep} c={c}/>
-              <div><small><AvailabilityLabel ep={ep} local={j?.state==='done'}/>{ep.collaborator?'合作投稿':!c.owner&&episodes.indexOf(ep)<extras?'新添加':String(batch*size+i+1).padStart(2,'0')}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
+              <div><small><AvailabilityLabel ep={ep} local={j?.state==='done'}/>{ep.collaborator?'合作投稿':!c.owner&&episodes.indexOf(ep)<extras?'新添加':twoDigits(batch*size+i+1)}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
                 {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
               </div>
             </button>

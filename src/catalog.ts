@@ -16,15 +16,20 @@ import type { Channel, Episode, Progress, Site, Topic, Quality } from './types'
 export const channels=rawChannels as Channel[]
 export const peers=alternatives as unknown as Peers
 const companionRecords=peersFor(channels,peers)
-export const programs:Record<string,Episode[]>={...rawEpisodes,...Object.fromEntries(Object.values(peers).map(p=>[p.id,p.rows]))}
-for(const [key,items] of Object.entries(power))programs[key]=[...programs[key],...items]
+export const programs:Record<string,Episode[]>={...rawEpisodes}
+for(const key of Object.keys(peers)){
+  const peer=peers[key]
+  programs[peer.id]=peer.rows
+}
+for(const key of Object.keys(power) as (keyof typeof power)[])programs[key]=[...programs[key],...power[key]]
 export interface Artwork {image:string;avatar?:string;source:string;post?:string;reference?:number;listing?:number}
 export const artwork=photos as Record<string,Artwork>
 export const labels: Record<Site,string>={bili:'哔哩哔哩',douyin:'抖音',cctv:'央视网',tencent:'腾讯视频'}
 export const topics: Record<Topic,string>={history:'历史故事',science:'自然科学',earth:'地理宇宙',art:'人文艺术',fun:'趣味百科',world:'社会经济',tech:'人工智能'}
 export const topicKeys=Object.keys(topics) as Topic[]
 export const topicArt: Record<Topic,string>={history:'wall',science:'whale',earth:'tibet',art:'phoenix1',fun:'cat',world:'cities',tech:'technology1'}
-export const art=(id:string)=>artwork[id]?.image||(Object.values(topicArt).includes(id)?'art/'+id+'.webp':'')
+const topicImages=new Set(topicKeys.map(key=>topicArt[key]))
+export const art=(id:string)=>artwork[id]?.image||(topicImages.has(id)?'art/'+id+'.webp':'')
 export const thumb=(ep:Episode)=>ep.image||galleryImages.get(ep.id)
 export const featured=['planet','shanhai','liang','ziqi','travel']
 export const featuredCopy:Record<string,{title:string;subtitle:string}>={

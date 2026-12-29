@@ -4,8 +4,15 @@ import {biliAttribution,biliParts,checkedImage,durationLabel,fromBiliView,parseJ
 import type {Channel,Episode} from './types.ts'
 import type {ReadPage} from './media.ts'
 
-export const postID=(id:string)=>id.split('_p')[0]
-export function postCount(rows:Episode[]){return new Set(rows.map(e=>postID(e.id))).size}
+export const postID=(id:string)=>{
+  const part=id.indexOf('_p')
+  return part<0?id:id.slice(0,part)
+}
+export function postCount(rows:Episode[]){
+  const ids=new Set<string>()
+  for(const row of rows)ids.add(postID(row.id))
+  return ids.size
+}
 
 export function pageAddress(owner:string,cursor=''){
   if(!/^\d{1,17}$/.test(owner)||cursor&&!/^\d{1,18}$/.test(cursor))throw Error('作者或页码无效')

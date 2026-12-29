@@ -119,7 +119,7 @@ export function parseIndex({header,total}:Header,start:number,end:number,video:b
     }
     const at=init.indexOf('avcC')
     if(at<0||at+8>start||!init.includes('avc1'))return
-    codec='avc1.'+[...bytes.slice(at+5,at+8)].map(n=>n.toString(16).padStart(2,'0')).join('')
+    codec='avc1.'+[...bytes.slice(at+5,at+8)].map(n=>('0'+n.toString(16)).slice(-2)).join('')
   }else if(!init.includes('mp4a')||dimensions)return
   const length=v.getUint32(start),version=bytes[start+8],scale=v.getUint32(start+16)
   const table=start+(version===0?32:40)

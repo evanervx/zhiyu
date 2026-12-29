@@ -13,10 +13,11 @@ import android.os.Looper
 import android.os.ResultReceiver
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.webkit.*
-import android.widget.TextView
+import androidx.webkit.WebViewCompat
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
@@ -30,11 +31,42 @@ class MainActivity:Activity(){
     private val levels=DouyinLevels(this)
     private val origin="appassets.androidplatform.net"
     private var ready=false
+    private var bootReason:String?=null
+    private var rendererGone=false
+    private var bootDialog:android.app.Dialog?=null
+    private val bootTimeout=Runnable { if(!ready)bootIssue("timeout") }
     private var started=false
+    private var castPanel:CastPanel?=null
+    private var lastCast:CastSnapshot?=null
+    private var castAt=0L
+    private fun saveCast(s:CastSnapshot){
+        if(s.state.duration>0&&s.state.position>0)event("progress",JSONObject()
+            .put("id",s.item.id).put("pos",s.state.position/1000.0).put("duration",s.state.duration/1000.0))
+    }
+    private fun notifyCast(){runJS("window.dispatchEvent(new Event('zhiyu-cast'))")}
+    private val castListener=object:CastListener{
+        override fun changed(snapshot:CastSnapshot){
+            if(lastCast?.item?.id!=snapshot.item.id){
+                lastCast?.let(::saveCast)
+                notifyCast()
+            }
+            lastCast=snapshot
+            val time=android.os.SystemClock.elapsedRealtime()
+            if(time-castAt>=12000&&snapshot.ready){saveCast(snapshot);castAt=time}
+            if(started)castPanel?.update(snapshot)
+        }
+        override fun stopped(snapshot:CastSnapshot,reason:String?){
+            castPanel?.dismiss();castPanel=null
+            saveCast(snapshot);lastCast=null
+            notifyCast()
+        }
+    }
     private val pageMethods=setOf("openProfile","readProfile","closeProfile","closeSync","openPlatform","platformAction")
     private val home by lazy { "https://"+origin+"/index.html" }
     private fun runJS(script:String){
-        if(::web.isInitialized&&!isDestroyed)web.post{if(!isDestroyed)web.evaluateJavascript(script,null)}
+        if(::web.isInitialized&&!rendererGone&&!isDestroyed)web.post{
+            if(!isDestroyed&&!rendererGone)web.evaluateJavascript(script,null)
+        }
     }
     private fun event(type:String,data:JSONObject=JSONObject()){
         runJS("window.zhiyuEvent&&window.zhiyuEvent("+data.put("type",type).toString()+")")
@@ -49,6 +81,42 @@ class MainActivity:Activity(){
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
     }
+    // This dialog is native. It also works if the WebView cannot draw or
+    // parse the bundle. Do not expose exception text, URLs or profile data.
+    private fun bootIssue(reason:String){
+        if(isDestroyed||isFinishing)return
+        // A slow start can still succeed or report a more specific failure.
+        if(bootDialog!=null&&bootReason!="timeout"&&reason!="renderer")return
+        val (code,title,hint)=when(reason){
+            "engine"->Triple("W01","系统网页组件无法启动","请在系统设置中检查 Android System WebView 是否可用。")
+            "asset"->Triple("W02","片库文件读取失败","请重试。若仍然失败，请用完整安装包覆盖安装。")
+            "syntax"->Triple("W03","当前网页内核无法解析片库程序","请检查系统是否有更新，或反馈下方版本信息。")
+            "script"->Triple("W04","片库初始化出错","请重试。若再次出现，请拍下此页以便排查。")
+            "timeout"->Triple("W05","打开片库用时较长","仍在等待首页响应。可以继续等待，或选择重新打开。")
+            "renderer"->Triple("W06","系统网页进程已停止","请关闭其他占用内存的应用后重试。")
+            else->return
+        }
+        window.decorView.removeCallbacks(bootTimeout)
+        bootDialog?.dismiss()
+        bootReason=reason
+        val version=runCatching{WebViewCompat.getCurrentWebViewPackage(this)?.versionName}.getOrNull()
+        val details="$code  ·  知屿 ${BuildConfig.VERSION_NAME}  ·  Android ${Build.VERSION.RELEASE}\nWebView ${version?:"版本未知"}"
+        with(CastViews(this)){
+            val box=stack()
+            add(box,label(title,21,gold,true))
+            add(box,label(hint,16),14)
+            add(box,label(details,14,dim),14)
+            val retry=button("重新打开",true){recreate()}
+            retry.isFocusableInTouchMode=isTv()
+            add(box,row(retry,button("退出知屿"){finish()}),20)
+            bootDialog=dialog(box,460).also{
+                it.setCanceledOnTouchOutside(false)
+                it.setOnCancelListener{finish()}
+                it.show()
+                retry.requestFocus()
+            }
+        }
+    }
     @SuppressLint("SetJavaScriptEnabled","AddJavascriptInterface")
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
@@ -58,7 +126,7 @@ class MainActivity:Activity(){
         try{
             web=WebView(this)
         }catch(e:Exception){
-            setContentView(TextView(this).apply{text="当前设备缺少可用的 Android 系统 WebView，请更新后重试。";textSize=20f;gravity=17})
+            bootIssue("engine")
             return
         }
         web.setBackgroundColor(Color.rgb(10,16,24))
@@ -78,7 +146,30 @@ class MainActivity:Activity(){
         if(BuildConfig.DEBUG)WebView.setWebContentsDebuggingEnabled(true)
         web.webViewClient=object: WebViewClient(){
             override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=true
-            override fun onPageFinished(v:WebView,url:String){ready=url==home}
+            override fun onPageStarted(v:WebView,url:String,icon:android.graphics.Bitmap?){
+                if(url!=home||!ready)return
+                ready=false
+                window.decorView.postDelayed(bootTimeout,20_000)
+            }
+            private fun checkResource(r:WebResourceRequest){
+                if(!ready&&r.url.host==origin&&(r.isForMainFrame||r.url.path in setOf("/app.js","/app.css","/boot.js"))){
+                    bootIssue("asset")
+                }
+            }
+            override fun onReceivedError(v:WebView,r:WebResourceRequest,e:WebResourceError){
+                checkResource(r)
+            }
+            override fun onReceivedHttpError(v:WebView,r:WebResourceRequest,res:WebResourceResponse){
+                checkResource(r)
+            }
+            override fun onRenderProcessGone(v:WebView,detail:RenderProcessGoneDetail):Boolean{
+                ready=false
+                rendererGone=true
+                (v.parent as? ViewGroup)?.removeView(v)
+                v.destroy()
+                bootIssue("renderer")
+                return true
+            }
             override fun shouldInterceptRequest(v:WebView,req:WebResourceRequest):WebResourceResponse? {
                 val u=req.url
                 val reject=WebResourceResponse("text/plain","utf-8",403,"Forbidden",emptyMap(),ByteArrayInputStream(byteArrayOf()))
@@ -99,6 +190,7 @@ class MainActivity:Activity(){
         web.addJavascriptInterface(Port(),"ZhiyuAndroid")
         web.isFocusable=true;web.isFocusableInTouchMode=true
         setContentView(web)
+        if(!isTv())Casting.listen(castListener)
         if(Build.VERSION.SDK_INT>=35 && !isTv()){
             // WebView padding does not resize its CSS viewport. Inset the shared
             // content container so the catalogue and login overlay stay aligned.
@@ -111,6 +203,7 @@ class MainActivity:Activity(){
             }
             content.requestApplyInsets()
         }
+        window.decorView.postDelayed(bootTimeout,20_000)
         web.loadUrl(home)
         web.requestFocus()
     }
@@ -180,6 +273,7 @@ class MainActivity:Activity(){
         val media=arg.optJSONObject("media")
         requireUser(Network.validId(video),"无效的节目编号")
         if(media!=null)Network.validate(video,media)
+        requireUser(Casting.current==null||media?.optBoolean("exclusive")!=true,"本集仅支持本机播放，请先停止投屏")
         val intent=Intent(this,PlayerActivity::class.java).putExtra("id",video)
             .putExtra("title",arg.optString("title").take(180))
             .putExtra("poster",arg.optString("poster"))
@@ -197,6 +291,33 @@ class MainActivity:Activity(){
     }
     private inner class Port {
         @JavascriptInterface fun target()=if(isTv())"tv" else "mobile"
+        // onPageFinished also fires for a static splash page with a broken
+        // script. Wait for the catalogue itself before routing remote keys.
+        @JavascriptInterface fun startup(state:String){
+            runOnUiThread{
+                if(isDestroyed||isFinishing||rendererGone||ready||bootReason=="asset"||web.url!=home)return@runOnUiThread
+                if(state=="ready"){
+                    ready=true
+                    window.decorView.removeCallbacks(bootTimeout)
+                    bootDialog?.dismiss()
+                    bootDialog=null
+                    bootReason=null
+                }else if(state=="script"||state=="syntax"||state=="asset")bootIssue(state)
+            }
+        }
+        @JavascriptInterface fun casting()=Casting.current!=null
+        @JavascriptInterface fun castMenu(){
+            runOnUiThread{
+                if(isDestroyed||isFinishing||!ready||!started)return@runOnUiThread
+                if(isTv()){
+                    startActivity(Intent(this@MainActivity,ReceiveActivity::class.java))
+                    return@runOnUiThread
+                }
+                val current=Casting.current?:return@runOnUiThread
+                castPanel?.dismiss()
+                castPanel=CastPanel(this@MainActivity,{castPanel?.dismiss();castPanel=null}).also{it.update(current)}
+            }
+        }
         @JavascriptInterface fun keyboard(){
             if(!isTv())return
             runOnUiThread{if(!isDestroyed&&web.hasFocus())getSystemService(InputMethodManager::class.java).showSoftInput(web,0)}
@@ -242,6 +363,7 @@ class MainActivity:Activity(){
                                 try{
                                     val site=if(method=="accountText")"bili" else p.getString("site")
                                     if(method=="signOut"){
+                                        if(Casting.current?.item?.site==site)Casting.end("退出平台账号，已停止本次在线播放投屏")
                                         official?.close()
                                         if(site=="douyin"){levels.cancel();Network.clearDouyinLevels()}
                                         PlatformAccounts.signOut(site){ok->answer(id,if(ok)null else "退出未完成，请重试",ok)}
@@ -326,11 +448,18 @@ class MainActivity:Activity(){
     override fun onBackPressed(){if(ready)event("back")else finish()}
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
     override fun onStart(){super.onStart();started=true}
-    override fun onStop(){started=false;official?.closeSync();super.onStop()}
+    override fun onStop(){started=false;castPanel?.dismiss();castPanel=null;official?.closeSync();super.onStop()}
     override fun onDestroy(){
+        window.decorView.removeCallbacks(bootTimeout)
+        bootDialog?.dismiss();bootDialog=null
+        Casting.remove(castListener)
         playerReply=null;activeId=null;downloadRequest=0
         levels.cancel();official?.close();io.shutdownNow()
-        if(::web.isInitialized){web.removeJavascriptInterface("ZhiyuAndroid");web.destroy()}
+        if(::web.isInitialized&&!rendererGone){
+            web.removeJavascriptInterface("ZhiyuAndroid")
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
         super.onDestroy()
     }
 }

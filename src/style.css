@@ -19,8 +19,9 @@ button{cursor:pointer;-webkit-appearance:none;appearance:none;background:transpa
 button:disabled{opacity:.48;cursor:default}
 button:active{transform:scale(.97)}
 button svg,.kicker svg,.input svg{width:1.32em;height:1.32em;stroke-width:1.95;flex-shrink:0}
-button:focus-visible,.keyboard button:focus,html[data-device=tv] button:focus,.keyboard input:focus,html[data-device=tv] input:focus{outline:3px solid #fff;outline-offset:4px;box-shadow:0 0 0 6px #131b23aa}
-button:focus-visible,.keyboard button:focus{z-index:4}
+button:focus-visible{outline:3px solid #fff;outline-offset:4px;box-shadow:0 0 0 6px #131b23aa;z-index:4}
+.keyboard button:focus,html[data-device=tv] button:focus,.keyboard input:focus,html[data-device=tv] input:focus{outline:3px solid #fff;outline-offset:4px;box-shadow:0 0 0 6px #131b23aa}
+.keyboard button:focus{z-index:4}
 .keyboard button:focus,.keyboard button:active,html[data-device=tv] button:focus{background-color:#273447}
 .action,.circle,.round,.link,.chips button{border-radius:999px}
 .action,.circle{height:3.12rem;min-width:3.12rem}

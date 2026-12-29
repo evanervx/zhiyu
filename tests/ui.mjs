@@ -15,6 +15,26 @@ async function check(w,h,target){
   const focused=()=>page.evaluate(()=>document.activeElement.dataset.key)
   try{
     assert.equal(await page.locator('h1').innerText(),'中国从哪里来？')
+    if(target==='mobile'){
+      assert.equal(await el('cast').count(),0)
+      await page.evaluate(()=>{window.testCasting=true;window.dispatchEvent(new Event('zhiyu-cast'))})
+      await el('cast').waitFor()
+      assert.equal(await el('cast').getAttribute('aria-label'),'投屏控制')
+    }
+    if(target==='windows')assert.equal(await el('cast').count(),0)
+    else{
+      const button=await el('cast').boundingBox()
+      const search=await el('search').boundingBox()
+      const nav=await page.locator('.nav').boundingBox()
+      assert.ok(button&&button.x>=0&&button.x+button.width<=search.x+1&&button.y>=0)
+      assert.ok(!nav||nav.y>=button.y+button.height-1||button.x>=nav.x+nav.width-1,'投屏入口和导航重叠')
+      await el('cast').evaluate(b=>b.click())
+      assert.ok(await page.evaluate(()=>window.testCastOpened))
+    }
+    if(target==='mobile'){
+      await page.evaluate(()=>{window.testCasting=false;window.dispatchEvent(new Event('zhiyu-cast'))})
+      await el('cast').waitFor({state:'detached'})
+    }
     if(target==='tv'){
       assert.equal(await focused(),'play')
       const nav=await page.locator('.nav').boundingBox()
@@ -22,6 +42,7 @@ async function check(w,h,target){
       assert.ok(await page.locator('.home-first .card').first().evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
       await press('ArrowRight');assert.equal(await focused(),'view-channel')
       await press('Enter');await page.locator('.description').waitFor()
+      assert.equal(await el('cast').count(),0)
       assert.equal(await focused(),'play')
       await press('ArrowRight');assert.equal(await focused(),'detail-download')
       await press('Enter')

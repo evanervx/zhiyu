@@ -47,10 +47,26 @@ const credits=[
 ]
 fs.writeFileSync('dist/ui/NOTICE.txt',credits.join('\n\n---------------------------\n\n')+'\n')
 const cfg={bundle:true,logLevel:'info',legalComments:'eof',minify:true,define:{'process.env.NODE_ENV':'"production"'}}
+// Keep snapshots out of the compiled JS and its long-lived string table.
+// Escape every '<' so a title cannot terminate its inert JSON script.
+const catalogData={programs,'catalog-sources':secondary,'video-info':loadJSON('src/video-info.json')}
+const markup=Object.entries(catalogData).map(([name,data])=>
+  '<script type="application/json" id="catalog-'+name+'">'+JSON.stringify(data).replace(/</g,'\\u003c')+'</script>'
+).join('\n')
+const template=fs.readFileSync('public/index.html','utf8')
+if(template.split('<!-- catalogue -->').length!==2)throw Error('片库预载位置缺失或重复')
+fs.writeFileSync('dist/ui/index.html',template.replace('<!-- catalogue -->',()=>markup))
+const snapshots={name:'catalogue-json',setup(builder){
+  builder.onLoad({filter:/[\\/](programs|catalog-sources|video-info)\.json$/},({path:file})=>{
+    const name=path.basename(file,'.json')
+    return {contents:'export default (()=>{const tag=document.getElementById("catalog-'+name+'");tag.remove();return JSON.parse(tag.textContent)})()',loader:'js'}
+  })
+}}
+const browser={...cfg,target:['chrome51']}
 await Promise.all([
-  build({...cfg,entryPoints:['src/platform-page.js'],format:'iife',globalName:'ZhiyuSite',target:['chrome76'],outfile:'dist/ui/platform-page.js'}),
-  build({...cfg,entryPoints:['src/stream-page.js'],format:'iife',globalName:'ZhiyuStreams',target:['chrome76'],outfile:'dist/ui/stream-page.js'}),
-  build({...cfg,entryPoints:['src/author-page.js'],format:'iife',globalName:'ZhiyuRead',target:['chrome76'],outfile:'dist/ui/author-reader.js'}),
-  build({...cfg,entryPoints:['src/app.tsx'],target:['chrome76'],outfile:'dist/ui/app.js',jsx:'automatic',charset:'utf8'}),
+  build({...browser,entryPoints:['src/platform-page.js'],format:'iife',globalName:'ZhiyuSite',outfile:'dist/ui/platform-page.js'}),
+  build({...browser,entryPoints:['src/stream-page.js'],format:'iife',globalName:'ZhiyuStreams',outfile:'dist/ui/stream-page.js'}),
+  build({...browser,entryPoints:['src/author-page.js'],format:'iife',globalName:'ZhiyuRead',outfile:'dist/ui/author-reader.js'}),
+  build({...browser,entryPoints:['src/app.tsx'],plugins:[snapshots],outfile:'dist/ui/app.js',jsx:'automatic',charset:'utf8'}),
   build({...cfg,entryPoints:['desktop/main.ts','desktop/preload.ts','desktop/site-reader.js','desktop/stream-reader.js'],platform:'node',format:'cjs',external:['electron'],target:['node22'],outdir:'dist/desktop',outExtension:{'.js':'.cjs'}})
 ])

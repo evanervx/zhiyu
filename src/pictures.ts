@@ -40,7 +40,7 @@ export async function storedPicture(id:string,exclusive=false){
 // all the exclusive covers, and a large catalogue must stay bounded.
 export async function rememberPicture(id:string,source?:string,exclusive=false){
   if(exclusive)id=special+id
-  if(!source||!navigator.onLine||pending.has(id))return
+  if(!source||!navigator.onLine||pending.has(id)||typeof AbortController==='undefined'||typeof HTMLImageElement==='undefined'||!HTMLImageElement.prototype.decode)return
   const cover=checkedImage(source)
   const url=cover?cover+'@480w.webp':validThumb(source)?source:null
   if(!url)return

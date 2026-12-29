@@ -42,7 +42,7 @@ type Panel={title:string;body:string;confirm:string;act:()=>void;cancel?:string;
 type Route={page:Page;detail?:string;episode?:string}
 type Entry={route:Route;y:number;key?:string;left:number[]}
 const start={page:'home'} as Route
-const listOf=(o:Record<string,Selection>)=>Object.values(o)
+const listOf=(o:Record<string,Selection>)=>Object.keys(o).map(id=>o[id])
 const initial=preferences()
 const prepare=(id:string,media:Media)=>call('prepare',{id,media})
 const isSearch=(x:Element|null)=>x?.matches('input,textarea')
@@ -51,7 +51,8 @@ document.documentElement.dataset.device=target
 function checkFlexSpacing(){
   const probe=document.createElement('div')
   probe.style.cssText='position:absolute;visibility:hidden;display:flex;flex-direction:column;row-gap:1px'
-  probe.append(document.createElement('div'),document.createElement('div'))
+  probe.appendChild(document.createElement('div'))
+  probe.appendChild(document.createElement('div'))
   document.body.appendChild(probe)
   document.documentElement.classList.toggle('no-flex-gap',probe.scrollHeight!==1)
   probe.remove()
@@ -60,6 +61,11 @@ checkFlexSpacing()
 
 function App(){
   const [prefs,setPrefs]=useState<Prefs>(initial)
+  // Signal only after React committed the screen and installed its key handlers.
+  useEffect(()=>{
+    const frame=requestAnimationFrame(()=>window.zhiyuBooted?.())
+    return ()=>cancelAnimationFrame(frame)
+  },[])
   // An add/associate dialog may stay open while another channel advances.
   const live=useRef(prefs)
   useLayoutEffect(()=>{live.current=prefs},[prefs])
@@ -110,8 +116,16 @@ function App(){
   const byId=(id:string)=>channels.find(c=>c.id===id)!
   const removed=new Set(prefs.removed)
   const {episodes,selections,rows:sourceRows}=useMemo(()=>programmeIndex(sources,programs,prefs.extras,prefs.age),[prefs.extras,sources,prefs.age])
-  const counts=useMemo(()=>Object.fromEntries(Object.entries(sourceRows).map(([id,rows])=>[id,postCount(rows)])),[sourceRows])
-  const jobs:Record<string,Job>=Object.fromEntries(list.map(j=>[j.id,j]))
+  const counts=useMemo(()=>{
+    const result:Record<string,number>=Object.create(null)
+    for(const id of Object.keys(sourceRows))result[id]=postCount(sourceRows[id])
+    return result
+  },[sourceRows])
+  const jobs=useMemo(()=>{
+    const result:Record<string,Job>=Object.create(null)
+    for(const job of list)result[job.id]=job
+    return result
+  },[list])
   const visible=channels.filter(c=>!removed.has(c.id)&&(!prefs.age||c.age<=prefs.age))
   const chosenCount=prefs.chosen.filter(id=>!removed.has(id)).length
   const ok=(c:Channel)=>!!c&&!removed.has(c.id)&&(!prefs.age||c.age<=prefs.age)&&!!sourceRows[sourceId(c)]?.length&&!c.pending
@@ -270,7 +284,7 @@ function App(){
   useLayoutEffect(()=>{
     const entry=restoring.current
     restoring.current=undefined
-    if(entry)document.querySelectorAll('.rack').forEach((el,i)=>el.scrollLeft=entry.left[i]||0)
+    if(entry)Array.from(document.querySelectorAll('.rack')).forEach((el,i)=>el.scrollLeft=entry.left[i]||0)
     window.scrollTo(0,entry?.y||0)
     if(page==='search'&&!tv&&!entry)document.querySelector<HTMLInputElement>('#search')?.focus()
     else if(tv||document.documentElement.classList.contains('keyboard')){

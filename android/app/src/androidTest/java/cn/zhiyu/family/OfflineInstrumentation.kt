@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
 class OfflineInstrumentation:Instrumentation(){
     private var treeCheck=false
     private var accountCheck=false
+    private var castCheck=false
+    private var rendererCheck=false
     private val report=StringBuilder()
     private val provider="com.android.externalstorage.documents"
     private val docId="primary:Movies/ZhiyuQA"
@@ -39,6 +41,8 @@ class OfflineInstrumentation:Instrumentation(){
         super.onCreate(args)
         treeCheck=args?.getString("tree")=="yes"
         accountCheck=args?.getString("accounts")=="isolated"
+        castCheck=args?.getString("cast")=="isolated"
+        rendererCheck=args?.getString("renderer")=="isolated"
         start()
     }
     private fun pass(test:String){
@@ -49,6 +53,7 @@ class OfflineInstrumentation:Instrumentation(){
         try{
             val app=targetContext
             check(android.os.Build.MODEL.contains("sdk",true)||android.os.Build.HARDWARE=="ranchu")
+            if(rendererCheck)checkRendererLoss(app)
             val path="/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4"
             val source=("https://upos-sz-mirrorhw.bilivideo.com"+path+"?a=1").toHttpUrl()
             for(host in listOf("sd15.huatongcloud.com","txl3.nexitech.cn","txl6.nexitech.cn","zz10.yirujs.com")){
@@ -66,9 +71,12 @@ class OfflineInstrumentation:Instrumentation(){
                 check(runCatching{Network.check(target,"bili")}.isFailure)
             }
             pass("Bilibili same-file redirect restriction")
+            CastChecks.protocol()
+            pass("cast range validation, LAN isolation, SSDP and SOAP")
             checkEdgeTracks()
             checkDouyinRanges()
             if(accountCheck)checkLocalAccounts(app)
+            if(castCheck)CastLab(this,::pass).run()
             Transfers.init(app)
             if(app.isTv()){
                 check(!Storage.info(app).getBoolean("writable"))
@@ -83,6 +91,8 @@ class OfflineInstrumentation:Instrumentation(){
             }else if(treeCheck){
                 testTree(app)
             }else{
+                CastChecks.online(app,context){decode(it,combined=true)}
+                pass("mock online Bilibili MP4 + DASH / Douyin MP4 / CCTV HLS, private links and CORS")
                 val parent=File(app.cacheDir,"media-qa-"+UUID.randomUUID())
                 check(parent.mkdir())
                 try{
@@ -96,6 +106,37 @@ class OfflineInstrumentation:Instrumentation(){
             finish(Activity.RESULT_CANCELED,Bundle().apply{putString("stream","\n"+report.toString()+"FAILED "+e.stackTraceToString().take(2000))})
         }
     }
+    // Only run in a fresh, disconnected TV test process before opening any
+    // other WebViews. A dead renderer cannot draw its own recovery screen.
+    private fun checkRendererLoss(app:Context){
+        check(BuildConfig.DEBUG&&app.isTv()&&android.os.Build.HARDWARE=="ranchu")
+        check(android.os.Build.VERSION.SDK_INT>=29)
+        check(app.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork==null)
+        val activity=startActivitySync(Intent(app,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try{
+            val root=activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val web=root.getChildAt(0) as android.webkit.WebView
+            val loaded=CountDownLatch(1)
+            val deadline=SystemClock.elapsedRealtime()+18_000
+            do{
+                runOnMainSync{web.evaluateJavascript("!!document.querySelector('.home-first .card')"){if(it=="true")loaded.countDown()}}
+                check(SystemClock.elapsedRealtime()<deadline){"Home did not open before renderer test"}
+            }while(!loaded.await(200,TimeUnit.MILLISECONDS))
+            runOnMainSync{check(web.webViewRenderProcess?.terminate()==true)}
+            val until=SystemClock.elapsedRealtime()+8_000
+            while(uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("W06").isNullOrEmpty()){
+                check(SystemClock.elapsedRealtime()<until){"Missing native renderer recovery dialog"}
+                SystemClock.sleep(150)
+            }
+            val retry=uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("重新打开").single()
+            check(retry.isFocused&&retry.isClickable)
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitForIdleSync()
+            check(activity.isFinishing||activity.isDestroyed)
+            pass("WebView renderer loss, W06 native focus and remote exit")
+        }finally{runOnMainSync{if(!activity.isDestroyed)activity.finish()}}
+    }
+
     // Explicit opt-in only. Empty, disconnected test emulator without a user's
     // browser state. No website is opened and no authentication request is made.
     private fun checkLocalAccounts(app:Context){
@@ -655,6 +696,12 @@ class OfflineInstrumentation:Instrumentation(){
                 pass(dest.label+" "+m.getString("kind")+" pause / resume / finalize "+resume.bytes)
                 decode(Transfers.playbackSource(resume,saved))
                 pass(dest.label+" "+m.getString("kind")+" decode / seek offline")
+                if(dest.folder!=null){
+                    CastChecks.media(targetContext,Transfers.playbackSource(resume,saved)){
+                        decode(it,combined=true)
+                    }
+                    pass("cast "+m.getString("kind")+" HTTP ranges, revocation & paired TLS receiver")
+                }
                 if(mp4){
                     decode(Transfers.playbackSource(resume,saved),software=true)
                     pass(dest.label+" software video decode / seek offline")
@@ -663,7 +710,7 @@ class OfflineInstrumentation:Instrumentation(){
         }
     }
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun decode(src:LocalVideo,software:Boolean=false){
+    private fun decode(src:LocalVideo,software:Boolean=false,combined:Boolean=false){
         val ready=CountDownLatch(1)
         var issue:PlaybackException?=null
         lateinit var engine:ExoPlayer
@@ -698,7 +745,7 @@ class OfflineInstrumentation:Instrumentation(){
                 issue?.let{throw it}
             }
             check(position>=10_300L){"seek failed"}
-            if(src.audio!=null){
+            if(src.audio!=null||combined){
                 var tracks=false
                 runOnMainSync{tracks=engine.videoFormat?.height==1080&&engine.videoFormat?.width==1920&&engine.audioFormat?.sampleMimeType==MimeTypes.AUDIO_AAC}
                 check(tracks){"missing 1080P or AAC"}

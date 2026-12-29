@@ -49,7 +49,8 @@ export function validLinks(raw:unknown,roots:Channel[],peers:Peers,removed:strin
   const links:LinkMap={}
   const taken=new Set<string>()
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return links
-  for(const [id,key] of Object.entries(raw)){
+  for(const id of Object.keys(raw)){
+    const key=(raw as Record<string,unknown>)[id]
     if(typeof key!=='string'||taken.has(id)||taken.has(key)||removed.includes(key))continue
     const root=roots.find(c=>c.id===id)
     const alt=roots.find(c=>c.id===key&&c.id.startsWith('user-'))
@@ -62,7 +63,7 @@ export function validLinks(raw:unknown,roots:Channel[],peers:Peers,removed:strin
 }
 export type Sources=ReturnType<typeof groupSources>
 export function groupSources(roots:Channel[],peers:Peers,manual:LinkMap,selected:LinkMap){
-  const nested=new Set(Object.values(manual))
+  const nested=new Set(Object.keys(manual).map(key=>manual[key]))
   const records=new Map(roots.map(c=>[c.id,c]))
   const channels:Channel[]=[]
   const all=new Map<string,Channel>()
@@ -107,7 +108,7 @@ export function programmeIndex(sources:Sources,base:Record<string,Episode[]>,ext
         list.push(ep)
         for(const later of anchors.get(ep.id)!)list.push(later)
       }
-    }else rows[id]=[...allowed,...originals]
+    }else rows[id]=allowed.length?[...allowed,...originals]:originals
     // A shared BV keeps one history and download. Prefer its original
     // publisher for global results, while both profiles keep their own rows.
     for(const episode of rows[id])if(!episode.collaborator||!selections[episode.id])selections[episode.id]={channel,episode}

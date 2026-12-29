@@ -164,12 +164,12 @@ export function inspect({site,video,page,action,position,touch}) {
     const player=v.closest(bili?'.bpx-player-container,#bilibili-player':'.xgplayer,[data-e2e="feed-video"],#douyin-player')
     const controls=player?.querySelector(bili?'.bpx-player-ctrl-quality, [aria-label="清晰度"]':
       'xg-controls,.xgplayer-controls,[data-e2e="video-player-controls"],[class*="player-controls"]')
-    if(!controls||!visible(controls))return {...result,quality:'unknown'}
+    if(!controls||!visible(controls))return Object.assign({},result,{quality:'unknown'})
     const qualityLabel=/^(?:(?:超高清|高清|超清|标清|原画)\s*)?(4K|2160P|1440P|1080P|720P|540P|480P|360P)(?:\s*(?:超高清|超清|高清|准高清|高码率|标清|流畅|原画|60帧))?(?:\s*(?:登录即享|大会员|会员))?$/i
     const trigger=bili?controls:[...controls.querySelectorAll('button,[role="button"],[data-e2e*="quality"],[class*="quality"],[class*="clarity"],span,div')]
       .find(el=>el.childElementCount<3&&!el.closest('li,[role="option"],a,form,[role="dialog"]')&&visible(el)&&
         (/^(智能|自动|高清|超清|标清|原画)$/.test(label(el))||qualityLabel.test(label(el))))
-    if(!trigger)return {...result,quality:'unknown'}
+    if(!trigger)return Object.assign({},result,{quality:'unknown'})
     trigger.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
     const choices=[]

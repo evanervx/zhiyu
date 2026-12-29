@@ -163,6 +163,13 @@
 }
 html[data-device=tv]{--pad:5.1vw;--gap:1.55vw;--nav:8.1vw;--hero:32vw;--cols:4;--ep:2;--radius:1vw;font-size:1.49vw}
 [data-device=tv] .topline{padding-top:1.35vw}
+.topline .cast-entry{color:var(--gold)}
+[data-device=tv] .topline .cast-entry{width:auto;padding:0 .85rem;background:#172432;white-space:nowrap}
+[data-device=tv] .cast-entry span{margin-left:.45rem;font-size:.93rem}
+@media(max-aspect-ratio: 7/5){
+  [data-device=tv] .topline .cast-entry{padding:0;width:2.7rem}
+  [data-device=tv] .cast-entry span{display:none}
+}
 [data-device=tv] .brand img{width:2.3rem}
 [data-device=tv] .brand b{font-size:1.5rem}
 [data-device=tv] .hero-body{width:65%}

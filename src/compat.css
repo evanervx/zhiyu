@@ -21,8 +21,28 @@
     :root:not([data-device=tv]) .hero-body h1.long{font-size:1.8rem}
   }
 }
-@supports not selector(button:focus-visible){
-  .keyboard button:focus,.keyboard input:focus,html[data-device=tv] button:focus{outline:3px solid white;outline-offset:3px}
+/* WebViews predating CSS Grid still need rows accessible by the remote. */
+@supports not (display:grid){
+  /* Some older Android WebViews draw an unfiltered, full-size copy of
+     the cover behind the text. Keep only the original foreground image. */
+  .backdrop .tint,.thumb .tint{display:none}
+  .backdrop{background:radial-gradient(ellipse at 76% 26%,#22465b,#111c2a 52%,#0a1018 86%)}
+  .backdrop:after,:root:not([data-device=tv]) .backdrop:after{background:linear-gradient(0deg,#0a1018 0%,transparent 42%)}
+  .glass,.circle{border:1px solid rgba(255,255,255,.25);background:rgba(205,220,246,.13)}
+  .hero-body h1,h2,.brand b,.nav button.active,.card b{font-weight:bold}
+  .rack,.grid,.topic-grid,.episodes,.video-details .totals{display:flex;align-items:flex-start}
+  .rack>.card+.card{margin-left:var(--gap)}
+  .grid,.topic-grid,.episodes{flex-wrap:wrap;margin-right:calc(-1 * var(--gap))}
+  .grid>.card,.topic-grid>button,.episodes>*{margin:0 var(--gap) 1rem 0}
+  .topic-grid>button{width:calc(25% - var(--gap))}
+  .episodes>*{flex:none;width:calc(100% / var(--ep) - var(--gap))}
+  .totals>div{flex:1}
+  .site-mark{display:flex;align-items:center;justify-content:center}
+  .connected-sites>*+*{margin-top:1rem}
+  @media(max-width:700px){
+    :root:not([data-device=tv]) .nav{justify-content:space-around;background:#101823;padding:.38rem 0 .3rem}
+    :root:not([data-device=tv]) .topic-grid>button{width:calc(50% - var(--gap))}
+  }
 }
 /* Some WebViews size the contents of a grid button to its label. Give both
    layers the actual column width, independent of image load or title length. */

@@ -34,7 +34,9 @@ const cleanTitle=(s:string)=>s.replace(/[《》“”\s]/g,'')
 // album addresses with a matching programme title, never "related" links.
 export function cctvAlbum(name:string,html:string){
   const matches=new Set<string>()
-  for(const m of html.matchAll(/<a\b([^>]{1,1500})>([^<]{0,220})<\/a>/gi)){
+  const links=/<a\b([^>]{1,1500})>([^<]{0,220})<\/a>/gi
+  let m:RegExpExecArray|null
+  while((m=links.exec(html))){
     const path=/\shref\s*=\s*["'](?:https:)?\/\/tv\.cctv\.com\/([^"'?#]+)["']/i.exec(m[1])?.[1]
     if(!path||!albumPath.test(path))continue
     const title=/\stitle\s*=\s*["']([^"']+)["']/i.exec(m[1])?.[1]
@@ -53,7 +55,9 @@ export function cctvIndex(c:Channel,html:string):Episode[]{
   const clean=cleanTitle
   const attr=(s:string,key:string)=>new RegExp('\\s'+key+'\\s*=\\s*["\\x27]([^"\\x27]+)["\\x27]','i').exec(s)?.[1]||''
   // Read attributes as text only. Never attach the external document or execute its scripts.
-  for(const m of html.matchAll(/<a\b([^>]{1,1600})>\s*<img\b([^>]{1,2500})>/gi)){
+  const links=/<a\b([^>]{1,1600})>\s*<img\b([^>]{1,2500})>/gi
+  let m:RegExpExecArray|null
+  while((m=links.exec(html))){
     const title=attr(m[1],'title').trim().slice(0,175)
     if(!title||!clean(title).includes(clean(c.name)))continue
     const path=/^(?:https:)?\/\/tv\.cctv\.com\/(\d{4}\/\d{2}\/\d{2}\/(VIDE[a-zA-Z0-9]{10,60})\.shtml)$/.exec(attr(m[1],'href'))
@@ -68,10 +72,12 @@ export function cctvIndex(c:Channel,html:string):Episode[]{
 // Reconcile locally added items after a bundled library update. User downloads, progress
 // and favourites are stored independently. Do not trust old fuzzy owner matches.
 export function reconcile(channels:Channel[],programs:Record<string,Episode[]>,extras:Record<string,Episode[]>){
-  const seen=new Set(Object.values(programs).flat().map(ep=>ep.id))
   const result:Record<string,Episode[]>={}
+  if(!channels.some(c=>!c.pending&&Array.isArray(extras?.[c.id])&&extras[c.id].length))return result
+  const seen=new Set<string>()
+  for(const key of Object.keys(programs))for(const ep of programs[key])seen.add(ep.id)
   for(const c of channels){
-    if(c.pending||!Array.isArray(extras?.[c.id]))continue
+    if(c.pending||!Array.isArray(extras?.[c.id])||!extras[c.id].length)continue
     const inChannel=new Set((programs[c.id]||[]).map(e=>e.id))
     for(const e of extras[c.id]){
       if(!e||typeof e.id!=='string'||inChannel.has(e.id)||typeof e.title!=='string'||!e.title.trim())continue

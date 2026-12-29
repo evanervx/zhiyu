@@ -25,7 +25,7 @@ try {
  assert.equal(pkg.productName,product)
  assert.equal(pkg.version,JSON.parse(fs.readFileSync('package.json')).version)
  assert.equal(pkg.name,'zhiyu-family')
- for(const f of ['app.js','app.css','platform-page.js','author-reader.js','index.html']){
+ for(const f of ['boot.js','app.js','app.css','platform-page.js','author-reader.js','index.html']){
    const file=path.join('dist','ui',f)
    assert.ok(extractFile(path.join(resources,'app.asar'),file).equals(fs.readFileSync(path.join(root,file))),f)
  }

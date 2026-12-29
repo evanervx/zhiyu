@@ -56,9 +56,10 @@ export function checkedImage(s?:string){
   const url=s.replace(/^http:/,'https:').replace(/^\/\//,'https://').split('@')[0]
   return /^https:\/\/[\w.-]+\.(hdslb|biliimg)\.com\/bfs\/[\w./-]+$/.test(url)?url:undefined
 }
+export const twoDigits=(n:number)=>(n<10?'0':'')+n
 export function durationLabel(sec:number){
   const t=Math.max(0,Math.floor(sec||0)),h=Math.floor(t/3600),m=Math.floor(t/60)%60
-  return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(t%60).padStart(2,'0')
+  return (h?h+':'+twoDigits(m):m)+':'+twoDigits(t%60)
 }
 export type BiliChapter={cid:string; title:string; secs:number; image?:string}
 export function biliParts(ep:Episode,parts:BiliChapter[]):Episode[]{
@@ -70,7 +71,7 @@ export function biliParts(ep:Episode,parts:BiliChapter[]):Episode[]{
     seen.add(part.cid)
     const head=/^(\d{1,3})[\s、.：·-]+/.exec(part.title)
     const label=Number(head?.[1])===i+1?part.title.slice(head![0].length):part.title
-    const title=parts.length>1?String(i+1).padStart(2,'0')+' · '+(label||group):group
+    const title=parts.length>1?twoDigits(i+1)+' · '+(label||group):group
     return {...ep,id:i?ep.id+'_p'+part.cid:ep.id,title:title.slice(0,150),cid:part.cid,
       series:parts.length>1?group:ep.series,number:parts.length>1?i+1:undefined,duration:durationLabel(part.secs),
       image:i?checkedImage(part.image)||ep.image:ep.image||checkedImage(part.image)}
@@ -123,11 +124,10 @@ function biliLevels(play:Data,requested:number,cid:string,duration:number){
   const reported=Number(play.quality)||(play.format==='mp4720'?64:requested)
   const available=Array.isArray(play.accept_quality)?play.accept_quality.map(Number):[]
   // Never re-offer a tier that the current request just proved unavailable.
-  const variants=biliKeys.flatMap((key,i)=>{
+  const variants=biliKeys.filter((_,i)=>{
     const q=codes[i]
-    if(q!==reported&&(!available.includes(q)||q===requested||requested===80&&q>reported))return []
-    return [{key,cid,duration}]
-  })
+    return q===reported||(available.includes(q)&&q!==requested&&!(requested===80&&q>reported))
+  }).map(key=>({key,cid,duration}))
   return {served:biliKeys[codes.indexOf(reported)],variants,fixedQuality:variants.length<2}
 }
 async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare,high?:HighSource,member?:ReadPage,fromMenu=false):Promise<Media> {
@@ -215,7 +215,8 @@ export function shareItem(s:string,id:string):Data {
     throw Error('抖音分享页暂不可用，请稍后重试')
   }
   const data=parseJson(m[1]).loaderData || {}
-  for(const item of Object.values(data) as Data[]) {
+  for(const key of Object.keys(data)) {
+    const item:Data=data[key]
     if(douyinRemoved(item?.videoInfoRes,id))throw Error(unavailable)
     const d=item?.videoInfoRes?.item_list?.[0]
     if(d && String(d.aweme_id)===id) {
@@ -343,7 +344,7 @@ export async function cctvItem(link:string, read:ReadPage) {
   return d
 }
 export function parseVod(input:string, url:string, quality:Quality='high') {
-  if(!input.trimStart().startsWith('#EXTM3U')||/#EXT-X-(?:KEY|SESSION-KEY|MAP|BYTERANGE|DISCONTINUITY|I-FRAMES-ONLY|GAP)\b/.test(input))
+  if(!/^\s*#EXTM3U/.test(input)||/#EXT-X-(?:KEY|SESSION-KEY|MAP|BYTERANGE|DISCONTINUITY|I-FRAMES-ONLY|GAP)\b/.test(input))
     throw Error('该播放清单暂不支持离线保存')
   const lines=input.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
   const parts:{url:string;time:number}[]=[]
