@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {androidMedia,indexBounds,selectDash,parseIndex,trackUrl,validIndex} from '../src/dash.ts'
+import {androidMedia,indexBounds,selectDash,parseIndex,trackUrl,validIndex,tracks} from '../src/dash.ts'
 import {resolveMedia} from '../src/media.ts'
-import {guardMedia,biliHeader} from '../desktop/http.ts'
+import {identify} from '../src/directory.ts'
+import {readPage} from '../src/uploads.ts'
+import channels from '../src/channels.json' with {type:'json'}
+import programs from '../src/programs.json' with {type:'json'}
+import {guardMedia,biliHeader,rememberEdges,clearEdges} from '../desktop/http.ts'
 import {playlist} from '../desktop/dash.ts'
 
 const id='BV1NA1CzFEzJ',cid='44096490155'
@@ -14,11 +18,17 @@ function box(type,body){
   body.copy(bytes,8)
   return bytes
 }
-function fixture(video,version=1,height=1080){
+function fixture(video,version=1,height=1080,width=1920,encodedWidth){
   const tkhd=Buffer.alloc(84)
-  tkhd.writeUInt16BE(video?1920:0,76)
+  tkhd.writeUInt16BE(video?width:0,76)
   tkhd.writeUInt16BE(video?height:0,80)
-  const sample=video?box('avc1',box('avcC',Buffer.from([1,100,0,40]))):box('mp4a',Buffer.alloc(0))
+  let sample=video?box('avc1',box('avcC',Buffer.from([1,100,0,40]))):box('mp4a',Buffer.alloc(0))
+  if(encodedWidth){
+    const sampleFields=Buffer.alloc(78)
+    sampleFields.writeUInt16BE(encodedWidth,24)
+    sampleFields.writeUInt16BE(height,26)
+    sample=box('stsd',Buffer.concat([Buffer.from([0,0,0,0,0,0,0,1]),box('avc1',Buffer.concat([sampleFields,box('avcC',Buffer.from([1,100,0,40]))]))]))
+  }
   const init=Buffer.concat([box('ftyp',Buffer.from('iso6')),box('moov',box('trak',Buffer.concat([box('tkhd',tkhd),sample])))])
   const table=version?32:24
   const contents=Buffer.alloc(table+24)
@@ -114,8 +124,8 @@ test('no fake 1080P on lower resolution, premium-only, missing audio, protected,
 test('Bili checks owner, CID and download rights before probing, low setting still downloads highest, unavailable pair keeps MP4',async()=>{
   const item={channel:{site:'bili'},episode:{id,cid,owner:'102584256'}}
   let calls=0
-  const get=(rights={download:1})=>async url=>JSON.stringify({code:0,data:url.includes('/view?')?
-    {bvid:id,cid,rights,owner:{mid:102584256},duration:10}:
+  const get=(rights={download:1},pages)=>async url=>JSON.stringify({code:0,data:url.includes('/view?')?
+    {bvid:id,cid,rights,owner:{mid:102584256},duration:10,pages}:
     {format:'mp4720',quality:64,accept_quality:[64,16],timelength:10000,durl:[{url:'https://cdn.bilivideo.com/lower.mp4'}]}})
   const high=async(...args)=>{
     calls++
@@ -134,7 +144,189 @@ test('Bili checks owner, CID and download rights before probing, low setting sti
   assert.equal(online.kind,'dash')
   assert.equal((await resolveMedia(item,true,get(),'low',undefined,high)).kind,'dash')
   assert.equal(calls,2)
+  for(const download of [false,true]){
+    const single=await resolveMedia(item,download,get(undefined,[{cid,duration:0}]),'high',undefined,high)
+    assert.equal(single.kind,'dash','a single matching page can use the post duration')
+    const multi=await resolveMedia(item,download,get(undefined,[{cid},{cid:'1133',duration:6}]),'high',undefined,high)
+    assert.equal(multi.kind,'mp4','never use the whole post duration for a part')
+  }
+  assert.equal(calls,4)
   const fallback=await resolveMedia(item,false,get(),'high',undefined,async()=>undefined)
   assert.equal(fallback.served,'medium')
   assert.ok(!fallback.variants.some(v=>v.key==='high'))
+})
+
+function framed(w,h,displayWidth=w,encodedWidth=w){
+  const source=fixture(true,1,h,displayWidth,encodedWidth)
+  const response={...media,dash:{...media.dash,video:[{...media.dash.video[1],width:w,height:h,baseUrl:v,SegmentBase:source.ranges}]}}
+  return {response,read:async(_,link)=>link===v?source.header:audio.header}
+}
+test('ordinary QN80 uses measured dimensions including wide, tall, non-square and rotated video',async()=>{
+  for(const [width,height,display=width]of [[1920,960],[1920,810],[1080,1920],[888,1920,889],[1440,1080]]){
+    const p=framed(width,height,display)
+    const m=await selectDash(id,p.response,10,p.read)
+    assert.equal(m.shortEdge,Math.min(width,height))
+    assert.equal(m.displayEdge,Math.min(display,height))
+    assert.equal(m.portrait,width<height)
+  }
+  for(const p of [framed(1280,720),framed(1920,1080,1920,1280),framed(888,1920,890),framed(1080,1920,1079)])
+    assert.equal(await selectDash(id,p.response,10,p.read),undefined)
+})
+test('if the top audio node cannot be used, keep video quality with the next verified AAC track',async()=>{
+  const alternative='https://cdn.bilivideo.cn/alternate.m4s'
+  const track=media.dash.audio[0]
+  const p={...media,dash:{...media.dash,audio:[track,{...track,id:30216,base_url:'https://cdn.bilivideo.com/low.m4s'},
+    {...track,id:30232,base_url:alternative}]}}
+  const probes=[]
+  const selected=await selectDash(id,p,10,async(_,link)=>{
+    probes.push(link)
+    if(link===a)throw Error('片源地址不受支持')
+    return link===v?video.header:audio.header
+  })
+  assert.equal(selected.audioUrl,alternative)
+  assert.equal(selected.shortEdge,1080)
+  assert.deepEqual(probes,[v,a,alternative])
+  for(const error of ['429','403','权限不足','访问频繁']){
+    let attempts=0
+    assert.equal(await selectDash(id,p,10,async(_,link)=>{
+      if(link===v)return video.header
+      attempts++
+      throw Error(error)
+    }),undefined)
+    assert.equal(attempts,1)
+  }
+})
+test('only exact signed tracks for the requested CID can use alternative CDN ports',async()=>{
+  const suffix='/upgcxcode/55/01/'+cid+'/'+cid+'-1-30080.m4s?probe=one'
+  const legal=['https://xy123.mcdn.bilivideo.cn:8082/v1/key','https://xy123.edge.mountaintoys.cn:8082/v1/key','https://ab-123.edge.mountaintoys.cn:4483']
+  const req='https://api.bilibili.com/x/player/playurl?bvid='+id+'&cid='+cid+'&qn=80&fnval=16&platform=pc'
+  const source=await selectDash(id,media,10,read)
+  const grant=(url,request=req,override={})=>rememberEdges(request,JSON.stringify({code:0,data:{...media,dash:{...media.dash,
+    video:[{...media.dash.video[1],baseUrl:url,backupUrl:[]}]},...override}}))
+  for(const base of legal){
+    const url=base+suffix
+    const candidate={...source,url}
+    clearEdges()
+    grant(url,req.replace(cid,'111'))
+    grant(url,req+'&extra=1')
+    grant(url,req,{is_preview:true})
+    grant(url,req,{need_pay:true})
+    assert.throws(()=>guardMedia(id,candidate))
+    await assert.rejects(biliHeader(id,url,128))
+    grant(url)
+    guardMedia(id,candidate)
+    guardMedia(id,candidate,true)
+    assert.throws(()=>guardMedia(id,{...candidate,url:url+'a'}))
+    assert.throws(()=>guardMedia(id,{site:'bili',kind:'mp4',url}))
+    clearEdges()
+    assert.throws(()=>guardMedia(id,candidate))
+    for(const bad of [url.replace('https:','http:'),url.replace('.cn:', '.cn.invalid:'),url.replace('://','://u@'),
+      url.replace(/:\d+\//,':8000/'),url.replace('.m4s','.mp4'),url.replace('upgcxcode','bad'),url+'#part']){
+      grant(bad)
+      assert.throws(()=>guardMedia(id,{...candidate,url:bad}))
+    }
+  }
+  assert.deepEqual(tracks({baseUrl:legal[0]+suffix,backupUrl:[v]}),[v,legal[0]+suffix])
+})
+test('every catalog Bilibili episode routes both playback and download to its own signed high source (offline fixtures)',async t=>{
+  const sites=channels.filter(c=>(c.source||c.site)==='bili'&&!c.pending)
+  const seen=new Set(),posts=new Set()
+  let paths=0
+  for(const channel of sites){
+    assert.ok(programs[channel.id]?.length)
+    for(const episode of programs[channel.id]){
+      const {id,cid}=episode
+      assert.equal(channel.owner,episode.owner)
+      assert.match(id,/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/)
+      assert.match(cid,/^\d{1,18}$/)
+      assert.ok(!seen.has(id))
+      const [bvid,part]=id.split('_p')
+      if(part)assert.equal(part,cid)
+      seen.add(id);posts.add(bvid)
+      const view=JSON.stringify({code:0,data:{bvid,cid,owner:{mid:channel.owner},rights:{download:1},pages:[{cid,duration:10}]}})
+      const fetch=async url=>{
+        assert.equal(url,'https://api.bilibili.com/x/web-interface/view?bvid='+bvid)
+        return view
+      }
+      const high=async(key,chapter,seconds)=>{
+        assert.equal(key,id);assert.equal(chapter,cid);assert.equal(seconds,10)
+        paths++
+        return selectDash(key,media,seconds,read)
+      }
+      for(const download of [false,true]){
+        const r=await resolveMedia({channel,episode},download,fetch,download?'low':'high',undefined,high)
+        assert.equal(r.shortEdge,1080)
+        guardMedia(id,r,download)
+        assert.equal(androidMedia(r).dash.audio.bytes,audio.header.total)
+      }
+    }
+  }
+  assert.equal(paths,seen.size*2)
+  assert.ok(sites.length>=33&&seen.size>=10793)
+  t.diagnostic(sites.length+' channels / '+posts.size+' posts / '+seen.size+' parts / '+paths+' offline resolutions')
+})
+test('user-added channel, imported part and a newly listed item share the same resolver and verified menu selection',async()=>{
+  const owner='789456',title='新栏目'
+  const post={bvid:id,cid,owner:{name:title,mid:owner},rights:{download:1},title,pages:[{cid,part:'一',duration:10},{cid:'1133',part:'二',duration:10}]}
+  const row={upper:{mid:owner},bv_id:id,title,type:2,rights:post.rights,pages:post.pages.map(p=>({id:p.cid,title:p.part,duration:p.duration}))}
+  const listing=JSON.stringify({code:0,data:{media_list:[row],has_more:false,total_count:1}})
+  const get=async url=>url.includes('/medialist/')?listing:JSON.stringify({code:0,data:url.includes('/card?')?{card:{mid:owner,name:title}}:post})
+  const fresh=await identify('https://space.bilibili.com/'+owner,[],get)
+  const linked=await identify('https://www.bilibili.com/video/'+id+'/?p=2',[fresh.channel],get)
+  const update=readPage(listing,owner).rows
+  assert.ok(fresh.isNew&&!linked.isNew)
+  assert.equal(linked.episode.id,id+'_p1133')
+  let calls=0
+  const paired=framed(1920,960)
+  globalThis.window={setTimeout,clearTimeout,ZhiyuDesktop:{call:async(op,p)=>{
+    if(op==='biliHeader')return paired.read(p.id,p.url)
+    if(op==='accountText'&&p.url.includes('fnval=16')){
+      assert.equal(new URL(p.url).searchParams.get('cid'),expected)
+      calls++
+      return JSON.stringify({code:0,data:paired.response})
+    }
+    throw Error('Unexpected request')
+  }}}
+  let expected
+  try{
+    const {getChoices,setBiliSession,highSource,restoreBiliSession}=await import('../src/bridge.ts')
+    expected=fresh.parts[0].cid
+    let finish
+    restoreBiliSession(new Promise(resolve=>{finish=resolve}).then(()=>setBiliSession(true)))
+    const startup=resolveMedia({episode:fresh.parts[0],channel:fresh.channel},false,get,'high',undefined,highSource())
+    await new Promise(resolve=>setTimeout(resolve,5))
+    assert.equal(calls,0)
+    finish()
+    assert.equal((await startup).kind,'dash','first play awaits saved session')
+    assert.equal(calls,1)
+    // A single-file reply may claim the highest tier while the decoder
+    // measures a lower picture. Opening the menu must still probe the pair.
+    const claimed=await resolveMedia({episode:fresh.parts[0],channel:fresh.channel},false,
+      url=>url.includes('/view?')?get(url):Promise.resolve(JSON.stringify({code:0,data:{
+        quality:80,format:'mp4',timelength:10000,durl:[{url:'https://test.bilivideo.com/only.mp4'}]
+      }})),'high',undefined,async()=>undefined)
+    assert.equal(claimed.fixedQuality,false)
+    const retest=await getChoices(fresh.parts[0].id,claimed.variants,claimed.served,'1280 × 720')
+    assert.deepEqual(retest.map(o=>[o.key,o.detail,o.current]),[['high','960P',false],['medium','720P',true]])
+    assert.equal(calls,2)
+    setBiliSession(false);setBiliSession(true)
+    for(const episode of [fresh.parts[0],linked.episode,update[1]]){
+      expected=episode.cid
+      const before=calls
+      const variants=[{key:'medium',cid:expected,duration:10}]
+      const options=await getChoices(episode.id,variants,'medium','1280 × 640')
+      assert.deepEqual(options.map(o=>o.detail),['960P','640P'])
+      const selected=await resolveMedia({episode,channel:fresh.channel},false,get,'high',undefined,highSource())
+      assert.equal(selected.shortEdge,960)
+      assert.equal(calls,before+1,'selection reuses the just verified pair')
+      await getChoices(episode.id,variants,'medium','1280 × 640')
+      setBiliSession(false)
+      assert.equal(highSource(),undefined)
+      setBiliSession(true)
+      const download=await resolveMedia({episode,channel:fresh.channel},true,get,'low',undefined,highSource())
+      assert.equal(download.kind,'dash')
+      assert.equal(calls,before+3,'session change invalidates the previous menu selection')
+    }
+    setBiliSession(false)
+  }finally{delete globalThis.window}
 })

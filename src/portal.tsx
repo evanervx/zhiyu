@@ -37,14 +37,19 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   // open the site's dialog immediately when the landing page is ready.
   const [retryAt,setRetryAt]=useState(()=>douyinLogin?Date.now()+10_000:0)
   const [holdQr,hold]=useState(false)
+  const [methodHint,guide]=useState('')
+  const qrRefusedAt=useRef(0)
   const limitedPane=useRef(false)
   const lastRequest=useRef(0)
   const seconds=usePauseSeconds(retryAt)
   const confirmLogin=useRef<()=>void>(()=>{})
   function limited(f:PlatformFrame){
-    if(!douyinLogin||f?.state!=='rateLimited')return false
+    if(!douyinLogin||!f||f.state==='verify'||f.state!=='rateLimited'&&!f.qrLimited)return false
     if(!halted.current&&mounted.current){
-      if(f.alternatives){
+      // A QR subrequest may fail before the rest of the dialog is painted.
+      // Give the provider's other sign-in methods a chance to appear.
+      if(f.qrLimited&&!qrRefusedAt.current)qrRefusedAt.current=Date.now()
+      if(f.alternatives||f.tabs||limitedPane.current||f.qrLimited&&f.state==='form'){
         if(!limitedPane.current){
           limitedPane.current=true
           hold(true)
@@ -53,6 +58,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         }
         return false
       }
+      if(f.qrLimited&&Date.now()-qrRefusedAt.current<3500)return false
       halted.current=true
       callbacks.current.rateLimited(false)
     }
@@ -61,7 +67,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   function canRequest(openDialog=false){
     if(halted.current||performing.current)return false
     if(!douyinLogin)return true
-    if(limitedPane.current||Date.now()<lastRequest.current||!openDialog&&Date.now()<retryAt)return false
+    if(limitedPane.current||qrRefusedAt.current||Date.now()<lastRequest.current||!openDialog&&Date.now()<retryAt)return false
     lastRequest.current=Date.now()+10_000
     setRetryAt(lastRequest.current)
     return true
@@ -71,7 +77,7 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     if(!canRequest())return
     performing.current=true
     paint({state:'loading'})
-    explain('');wait(false)
+    explain('');guide('');wait(false)
     await call('closeProfile').catch(()=>{})
     performing.current=false
     if(mounted.current&&!halted.current)bump(x=>x+1)
@@ -96,16 +102,24 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   useEffect(()=>{
     let disposed=false,next=0,started=false,adjusted=false,tries=0
     let requestIssued=false,qualityAttempts=0,expired=false
-    const opened=Date.now()
-    let previousTop=0,nextCheck=0,previousFrame:PlatformFrame['state']='loading'
-    const install=async()=>{
-      if(!bar.current||disposed||halted.current)return
+    let watchUntil=Date.now()+20000
+    let previousBounds='',ready=false,nextCheck=0,previousFrame:PlatformFrame['state']='loading'
+    const install=async(resizing=false)=>{
+      if(!bar.current||disposed||halted.current||resizing&&!ready)return
       const top=bar.current.getBoundingClientRect().bottom/innerHeight
-      if(!top||top===previousTop)return true
-      previousTop=top
+      const bounds=innerWidth+'x'+innerHeight+'@'+top
+      if(!(top>0&&top<=.8)||bounds===previousBounds)return
+      previousBounds=bounds
       try{
+        // Changing the window size, keyboard or notice must never navigate.
+        if(resizing){
+          await call('platformAction',{site,action:'resize',top})
+          return
+        }
         await call('openPlatform',{top,video,site,page})
         if(disposed)return
+        ready=true
+        void install(true)
         if(hidden.current)await action('hide')
         return true
       }catch(err){if(!disposed)explain(errorMessage(err))}
@@ -145,6 +159,10 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         }
         tries=0
         if(!item&&f.state!==previousFrame&&f.state!=='loading')explain('')
+        if(f.state!==previousFrame&&douyinLogin){
+          if(['login','form','scan','qrExpired'].includes(f.state))watchUntil=Date.now()+15000
+          if(f.state==='login'||f.state==='loading')guide('')
+        }
         previousFrame=f.state
         paint(f)
         if(item&&site==='douyin'&&validTime(f.published)&&!statsFor(item.episode).date){
@@ -177,14 +195,17 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         if(++tries>=5){if(!disposed){explain(errorMessage(err));wait(true)}return}
       }
       // During initial load, inspect short-lived notices locally. No page reload.
-      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?1400:douyinLogin&&Date.now()-opened<20000?700:1800)
+      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?1400:douyinLogin&&Date.now()<watchUntil?500:1800)
     }
-    const resize=()=>{void install()}
+    const mountPage=()=>{void install().then(ok=>{if(ok&&!disposed)void tick()})}
+    // A minimized window or an opening keyboard can leave no valid rectangle
+    // on first render. Start only once, after it becomes measurable.
+    const resize=()=>{if(previousBounds)void install(true);else mountPage()}
     const monitor=typeof ResizeObserver==='function'?new ResizeObserver(resize):null
     if(bar.current)monitor?.observe(bar.current)
     window.addEventListener('resize',resize)
     const delay=window.setTimeout(()=>{if(!disposed)wait(true)},12000)
-    void install().then(ok=>{if(ok&&!disposed)void tick()})
+    mountPage()
     return ()=>{disposed=true;monitor?.disconnect();clearTimeout(next);clearTimeout(delay);window.removeEventListener('resize',resize)}
   },[source,revision])
   async function press(key:SiteAction){
@@ -195,6 +216,9 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       explain('')
       const r=await action(key)
       if(!mounted.current||limited(r))return
+      if(key==='smsTab'||key==='passwordTab'){
+        guide(r.selected?(key==='smsTab'?'请在抖音官方页填写手机号和验证码':'请在抖音官方页填写账号和密码'):'请在下方官方页选择登录方式')
+      }
       if(key==='best'&&r.quality==='locked')explain('当前档位需要登录或额外权限')
       if(key==='best'&&r.quality==='current')explain('当前菜单内没有更高的可用画质')
       if(key==='best'&&r.quality==='unknown')explain('请在官方播放器中选择可用画质')
@@ -215,19 +239,22 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   const size=frame.width&&frame.height?frame.width+' × '+frame.height:''
   const prompt=frame.state==='verify'?'请在下方完成平台验证':item?
     (size?provider+'官方播放 · '+size:slow?'若页面未开始播放，可切回知屿播放':'正在打开官方播放器…'):
-    holdQr?'抖音提示访问频繁，请用页面上的验证码或密码登录，暂勿刷新':
-    frame.state==='qrExpired'?'二维码已失效，请手动刷新或选择其他登录方式':
+    methodHint?methodHint+(holdQr?'，暂勿刷新':''):
+    holdQr?'抖音提示访问频繁，可选验证码或密码登录，暂勿刷新':
+    frame.qrLimited?'二维码请求受限，正在检查其他登录方式…':
+    frame.state==='qrExpired'?(douyinLogin?'二维码已失效，可选验证码或密码登录':'二维码已失效，请在官方页手动刷新'):
     frame.state==='form'?'请在官方页选择登录方式':
     frame.state==='scan'?(douyinLogin?'可用验证码、密码或抖音 App 扫码登录':'打开'+provider+' App 扫码，在手机上确认'):
-    frame.state==='loading'?(slow?'页面加载较慢，请刷新或稍后重试':'正在打开官方登录页…'):
+    frame.state==='loading'?(slow?'官网响应较慢，请稍候，避免重复刷新':'正在打开官方登录页…'):
     site==='douyin'?'点「打开登录窗」或下方的「登录」':'用'+provider+' App 扫码，按平台提示完成登录'
   const alert=item&&notice||(frame.state==='qrExpired'||frame.state==='verify'?'':issue)
   const message=alert?(size?size+' · ':'')+alert:prompt
   const running=job?.state==='queued'||job?.state==='running'
   const pct=job&&transferPercent(job)
   const label=job?.state==='done'?'已下载':running?(pct!==undefined?pct+'%':'暂停'):job?.state==='paused'?'继续':'下载'
+  const methods=douyinLogin&&frame.state!=='verify'?frame.tabs:undefined
   return <div className="official" role="dialog" aria-modal="true" aria-label={provider+(item?'官方播放':'官方登录')}>
-    <div ref={bar} className="portal-bar">
+    <div ref={bar} className={'portal-bar'+(methods?' with-methods':'')}>
       <div className="portal-text">
         <span className={'site-mark '+site} aria-hidden="true">{site==='bili'?'B':'抖'}</span>
         <div className="portal-copy"><b>{item?item.episode.title:provider+' · 官方登录'}</b>
@@ -242,12 +269,14 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           <button className="action glass compact" data-key="site-normal" onClick={()=>regular(item,latest.current.position||position)}>知屿播放</button>
           <button className="action primary compact" data-key="site-download" disabled={job?.state==='done'} onClick={()=>download(item)}>{running?<Pause/>:<ArrowDownToLine/>}{label}</button>
         </>:<>
-          <button className="action glass compact" data-key="portal-reload" aria-disabled={holdQr||seconds>0} onClick={retry}><RefreshCw/>{holdQr?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>
+          <button className="action glass compact" data-key="portal-reload" aria-disabled={holdQr||!!frame.qrLimited||seconds>0} onClick={retry}><RefreshCw/>{holdQr||frame.qrLimited?'已暂停刷新':seconds?seconds+' 秒后可刷新':'刷新'}</button>
+          {methods?.sms&&<button className="action glass compact" data-key="portal-sms" aria-label="切换到抖音验证码登录" onClick={()=>press('smsTab')}>验证码</button>}
+          {methods?.password&&<button className="action glass compact" data-key="portal-password" aria-label="切换到抖音密码登录" onClick={()=>press('passwordTab')}>密码</button>}
           {douyinLogin&&!holdQr&&frame.state==='login'&&<button className="action glass compact" data-key="portal-login" aria-disabled={seconds>0&&lastRequest.current>0} onClick={()=>press('login')}>打开登录窗</button>}
           <button className="action primary compact" data-key="portal-done" onClick={()=>confirmLogin.current()}>{douyinLogin?'已完成登录':'已扫码'}</button>
         </>}
       </div>
     </div>
-    {!item&&<div className="portal-error"><p>{issue||(slow?'加载较慢，可点上方「刷新」重新打开':'正在连接'+provider+'…')}</p></div>}
+    {!item&&<div className="portal-error"><p>{issue||(slow?'等待官方页面响应，请勿反复刷新':'正在连接'+provider+'…')}</p></div>}
   </div>
 }

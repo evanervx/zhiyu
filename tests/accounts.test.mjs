@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {platformTarget,platformOf,allowPlatform,biliAccountRequest} from '../src/platform.ts'
+import {platformTarget,platformOf,allowPlatform,biliAccountRequest,douyinQrRequest} from '../src/platform.ts'
 import {biliStats,douyinStats,cctvStats,cleanStats,dateLabel,numberLabel} from '../src/statistics.ts'
 import {readPage} from '../src/uploads.ts'
 import {fromBiliView} from '../src/media.ts'
@@ -27,6 +27,14 @@ test('account pages only accept the provider, selected post and current chapter'
   for(const o of [{site:'other'},{site:'bili',video:id,page:-1},{site:'douyin',video:id},{site:'bili',video:'../login'}])assert.throws(()=>platformTarget(o))
   assert.equal(platformOf({channel:{site:'bili',source:'cctv'}}),undefined)
   assert.equal(platformOf({channel:{site:'douyin',pending:'not live'}}),undefined)
+})
+test('Douyin only latches an HTTP refusal on a first-party QR creation route',()=>{
+  const read='https://www.douyin.com/passport/web/get_qrcode/?service=web'
+  assert.equal(douyinQrRequest(read),true)
+  assert.equal(douyinQrRequest('https://sso.douyin.com/qrcode/get'),true)
+  for(const value of [read.replace('.com/','.com.invalid/'),read.replace('https:','http:'),
+    read.replace('www.','u@www.'),read.replace('get_qrcode','check_qrcode'),read.replace('get_qrcode','log'),
+    'https://www.douyin.com/?next=/get_qrcode/', 'https://notdouyin.com/get_qrcode/',null])assert.equal(douyinQrRequest(value),false)
 })
 test('session metadata is restricted to exact first-party view, MP4 and DASH queries',()=>{
   const origin='https://api.bilibili.com'

@@ -56,8 +56,14 @@ internal object PlatformAccounts {
     private val metadata=Regex("""https://api\.bilibili\.com/x/(?:web-interface/view\?bvid=BV[A-Za-z0-9]{10}|player/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:(?:80|64|16)&fnval=1&platform=html5|80&fnval=16&platform=pc))""")
     fun accountText(manager:CookieManager,url:String):String{
         requireUser(metadata.matches(url),"不支持此账号请求")
+        val generation=Network.edgeGeneration
         requireUser(hasSession(manager,"bili"),"登录已失效，请重新登录")
-        return read(manager,url)
+        val text=read(manager,url)
+        requireUser(generation==Network.edgeGeneration,"登录已失效，请重新登录")
+        if(url.endsWith("&fnval=16&platform=pc")){
+            Network.rememberEdges(url.substringAfter("&cid=").substringBefore('&'),text,generation)
+        }
+        return text
     }
     private fun read(manager:CookieManager,url:String):String{
         val cookie=manager.getCookie(url)?.takeIf{it.isNotBlank()}?:throw Notice("登录已失效")
@@ -75,10 +81,12 @@ internal object PlatformAccounts {
     }
     fun signOut(site:String,done:(Boolean)->Unit){
         val key=domain(site)
+        if(site=="bili")Network.clearEdges()
         val isolated=multi()
         val manager=jar(site)
         val storage=if(isolated)profile(site).webStorage else WebStorage.getInstance()
         val complete=Runnable{
+            if(site=="bili")Network.clearEdges()
             manager.flush()
             done(!hasSession(manager,site))
         }

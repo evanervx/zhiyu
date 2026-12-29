@@ -80,7 +80,7 @@ class PlayerActivity:Activity() {
                 intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices)
         }
         val variants=media?.optJSONArray("variants")
-        if(variants==null||variants.length()<2||media.optBoolean("fixedQuality")||pixels.isEmpty()){
+        if(variants==null||variants.length()==0||media.optBoolean("fixedQuality")||pixels.isEmpty()){
             show(JSONArray());return
         }
         query(PlayerRequestCode.CHOICES,Bundle().apply{
@@ -112,7 +112,9 @@ class PlayerActivity:Activity() {
             }
             val expired=Runnable{onReceiveResult(RESULT_CANCELED,null)}
         }
-        handler.postDelayed(reply.expired,if(code==PlayerRequestCode.CHOICES)7000L else 90000L)
+        // The shared resolver gives a signed video + audio check 12 seconds.
+        // Keep the reply open through that deadline and the WebView round trip.
+        handler.postDelayed(reply.expired,if(code==PlayerRequestCode.CHOICES)15000L else 90000L)
         params.putString("id",id)
         params.putString("quality",stream.media?.optString("served",stream.quality)?:stream.quality)
         params.putParcelable("reply",reply)
@@ -366,7 +368,10 @@ class PlayerActivity:Activity() {
             override fun onVideoSizeChanged(videoSize:VideoSize){
                 if(player!==engine||videoSize.width<=0||videoSize.height<=0)return
                 val expected=current?.expectedHeight?:0
-                if(backup!=null&&expected>0&&minOf(videoSize.width,videoSize.height)!=expected){
+                val actual=minOf(videoSize.width,videoSize.height)
+                val stream=current?.media
+                val display=stream?.optString("kind")=="dash"&&stream.optInt("shortEdge")==expected&&stream.optInt("displayEdge")==actual
+                if(backup!=null&&expected>0&&actual!=expected&&!display){
                     playbackFailure("片源画质已变化");return
                 }
                 pixels=videoSize.width.toString()+" × "+videoSize.height

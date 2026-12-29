@@ -8,11 +8,11 @@ export function isQuality(value:unknown):value is Quality{
 
 // Read only the fixed-size video track header. A truncated mdat, moov or trak is
 // common for a bounded range. Never treat bytes inside mdat as another box.
-export function mp4Height(bytes:Uint8Array){
+export function mp4Dimensions(bytes:Uint8Array){
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
   const kind=(i:number)=>String.fromCharCode(bytes[i],bytes[i+1],bytes[i+2],bytes[i+3])
   if(bytes.length<16||kind(4)!=='ftyp')return
-  function boxes(start:number,end:number,depth:number):number|undefined{
+  function boxes(start:number,end:number,depth:number):{width:number;height:number}|undefined{
     for(let i=start;i+8<=end;){
       const size=view.getUint32(i),tag=kind(i+4)
       if(size<8)return
@@ -22,11 +22,11 @@ export function mp4Height(bytes:Uint8Array){
         const at=i+(version===1?96:84)
         if(version<=1&&at+8<=limit){
           const w=view.getUint16(at),h=view.getUint16(at+4)
-          if(w>=16&&h>=16&&w<=16384&&h<=16384)return Math.min(w,h)
+          if(w>=16&&h>=16&&w<=16384&&h<=16384)return {width:w,height:h}
         }
       }else if(depth===0&&tag==='moov'||depth===1&&tag==='trak'){
-        const height=boxes(i+8,limit,depth+1)
-        if(height)return height
+        const dimensions=boxes(i+8,limit,depth+1)
+        if(dimensions)return dimensions
       }
       i+=size
     }
@@ -34,11 +34,22 @@ export function mp4Height(bytes:Uint8Array){
   return boxes(0,bytes.length,0)
 }
 
+export function mp4Height(bytes:Uint8Array){
+  const frame=mp4Dimensions(bytes)
+  if(frame)return Math.min(frame.width,frame.height)
+}
+
+export function decodedSize(pixels:string){
+  const dims=/^(\d+)\s*×\s*(\d+)$/.exec(pixels)
+  if(!dims)return
+  const w=Number(dims[1]),h=Number(dims[2])
+  if(w>0&&h>0)return {short:Math.min(w,h),long:Math.max(w,h)}
+}
+
 // Values in the player are delivered dimensions, never the preference in Settings.
 // Keep the current stream when several requests produce the same picture size.
 export async function qualityChoices(variants:Variant[],served:Quality,pixels:string,inspect:(v:Variant)=>Promise<number|undefined>):Promise<Choice[]>{
-  const dimensions=/^(\d+)\s*×\s*(\d+)$/.exec(pixels)
-  const actual=dimensions?Math.min(Number(dimensions[1]),Number(dimensions[2])):0
+  const actual=decodedSize(pixels)?.short||0
   const results=await Promise.all(variants.slice(0,3).map(async v=>{
     const current=v.key===served
     const height=current&&actual?actual:(v.probe||v.cid)?await inspect(v).catch(()=>undefined):v.height

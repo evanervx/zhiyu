@@ -1,10 +1,12 @@
 import {session} from 'electron'
+import {clearEdges,rememberEdges} from './http.ts'
 import {accountSite,biliAccountRequest} from '../src/platform.ts'
 import type {AccountSite,AccountState} from '../src/types.ts'
 
 // Browser state belongs to the in-app site, never the renderer, other providers,
 // an installed browser or the download library.
 const jars=new Map<AccountSite,Electron.Session>()
+let biliGeneration=0
 export function isolate(jar:Electron.Session){
   jar.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
   jar.setPermissionCheckHandler(()=>false)
@@ -57,14 +59,22 @@ export async function accountState(input:AccountSite,verify=false):Promise<Accou
 }
 export async function accountText(url:string){
   if(!biliAccountRequest(url))throw Error('不支持此账号请求')
-  if(!await marker('bili'))throw Error('登录已失效，请重新登录')
-  return sameOriginRead(url)
+  const generation=biliGeneration
+  if(!await marker('bili')||generation!==biliGeneration)throw Error('登录已失效，请重新登录')
+  const text=await sameOriginRead(url)
+  if(generation!==biliGeneration)throw Error('登录已失效，请重新登录')
+  rememberEdges(url,text)
+  return text
 }
 export async function signOut(input:AccountSite){
   const site=accountSite(input)
   const jar=accountSession(site)
-  await jar.clearData()
-  await jar.clearAuthCache()
-  await jar.cookies.flushStore()
-  if(await marker(site))throw Error('退出未完成，请重试')
+  // Also invalidate any metadata read that races with the async cookie clear.
+  if(site==='bili'){biliGeneration++;clearEdges()}
+  try{
+    await jar.clearData()
+    await jar.clearAuthCache()
+    await jar.cookies.flushStore()
+    if(await marker(site))throw Error('退出未完成，请重试')
+  }finally{if(site==='bili'){biliGeneration++;clearEdges()}}
 }

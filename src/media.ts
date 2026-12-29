@@ -120,7 +120,10 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
   if(download && d.rights.download!==1)throw Error('作者或平台未开放下载')
   // A delivery failure can warrant a fresh URL. For downloads it must not lower the requested quality.
   const targets=download?[80,80,80]:quality==='low'?[16,16,16]:quality==='medium'?[64,64,16]:[80,64,16]
-  const expected=page?.duration || (!d.pages?.length?d.duration:0)
+  // Some single-page uploads only provide a post duration. Never apply an
+  // aggregate duration to one part of a multipart post.
+  const single=!d.pages?.length||d.pages.length===1&&page&&cid===String(d.cid)
+  const expected=Number(page?.duration)>0?Number(page.duration):single?Number(d.duration)||0:0
   if(quality==='high'&&high&&expected>0){
     const hd=await high(ep.id,cid,Number(expected))
     if(hd){
@@ -147,8 +150,8 @@ async function bili(ep:Episode,download:boolean,read:ReadPage,quality:Quality,pr
       if(!download){
         Object.assign(candidate,biliLevels(play,targets[n],cid,expected))
         // An MP4 menu cannot tell us whether a separate 1080P pair exists.
-        if(high&&quality!=='high'&&expected>0&&!candidate.variants!.some(v=>v.key==='high')){
-          candidate.variants!.unshift({key:'high',cid,duration:expected})
+        if(high&&expected>0){
+          if(quality!=='high'&&!candidate.variants!.some(v=>v.key==='high'))candidate.variants!.unshift({key:'high',cid,duration:expected})
           candidate.fixedQuality=false
         }
       }

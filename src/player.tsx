@@ -80,7 +80,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
   },[open,choices])
   const choose=(mode:PlayMode,q=level,expectedHeight?:number)=>{
     setOpen(undefined);reveal()
-    if((mode==='online')===!!media&&q===level)return
+    if((mode==='online')===!!media&&q===level&&!expectedHeight)return
     select(mode,q,expectedHeight)
   }
   return <div ref={root} className="play-choices">
@@ -102,7 +102,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
     {open==='quality'&&editable&&<div className="play-menu quality-menu" role="menu" aria-label="在线画质">
       <strong>在线画质 <small>当前 {actual}</small></strong>
       {!choices?<p role="status">正在核对画质…</p>:choices.map(row=>
-        <button key={row.key} data-key={'stream-'+row.key} role="menuitemradio" aria-checked={row.current} onClick={()=>choose('online',row.key,row.height)}>
+        <button key={row.key} data-key={'stream-'+row.key} role="menuitemradio" aria-checked={row.current} onClick={()=>row.current?choose('online'):choose('online',row.key,row.height)}>
           {row.label}<small>{row.detail}</small>{row.current&&<Check/>}
         </button>
       )}
@@ -288,8 +288,9 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
     const loaded=()=>{
       if(failed||!alive)return
       // The platform can change variants between opening the menu and selecting one.
-      if(previous.current&&s.expectedHeight&&video.videoWidth&&video.videoHeight&&
-        Math.min(video.videoWidth,video.videoHeight)!==s.expectedHeight){fail();return}
+      const actual=Math.min(video.videoWidth,video.videoHeight)
+      const display=s.media?.kind==='dash'&&s.media.shortEdge===s.expectedHeight&&s.media.displayEdge===actual
+      if(previous.current&&s.expectedHeight&&actual&&actual!==s.expectedHeight&&!display){fail();return}
       dimensions()
       if(!started){
         if(s.position>0&&Number.isFinite(video.duration))video.currentTime=Math.min(s.position,Math.max(0,video.duration-.3))

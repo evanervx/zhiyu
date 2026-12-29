@@ -21,32 +21,53 @@ export function inspect({site,video,page,action,position}) {
   // The site can keep the QR image and “扫码登录” heading under its error
   // overlay. Inspect only visible text, including toasts after the page content.
   const visibleText=document.body?.innerText||''
-  if(!video){
-    const status=(document.title+' '+visibleText).replace(/\s+/g,'')
-    if(!bili){
-      // A QR error can coexist with a working SMS/password pane. Don't close
-      // that pane, or mistake a post containing the same phrase for a toast.
-      const busy=/(?:访问|登录|请求|操作|获取(?:二维码|验证码)?)(?:过于|过|太|较)?频繁|请勿频繁(?:访问|登录|请求|操作)|(?:登录|请求|访问)次数(?:已达上限|过多)/
-      if(busy.test(status)){
-        // On narrow screens the other tab may be just outside the viewport
-        // but still reachable by scrolling. Ignore hidden templates.
-        const alternatives=[...document.querySelectorAll('button,[role=tab],a,span,div,p,h2,h3,li')].some(el=>
-          el.childElementCount<3&&/^(验证码登录|密码登录|短信登录)$/.test(label(el))&&el.getClientRects().length>0&&
-          el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden')
-        const notice=find('aside,[role=alert],[role=status],[class*="toast"],[class*="Toast"],[class*="message"],[class*="Message"]',
-          el=>label(el).length<160&&busy.test(label(el)))
-        if(alternatives||notice||status.length<170&&!document.querySelector('video'))return {state:'rateLimited',alternatives}
-      }
-    }
-    if(/二维码(?:已|已经)?(?:失效|过期|超时)|扫码(?:已)?超时/.test(status))return {state:'qrExpired'}
-  }
   const frameText=video?visibleText.slice(0,1800):visibleText
   if(/安全验证|验证码中间页|请完成下列验证|请完成安全验证|拖动滑块/.test(document.title+' '+frameText))return {state:'verify'}
   if(!video){
+    const status=(document.title+' '+visibleText).replace(/\s+/g,'')
+    const expired=/二维码(?:已|已经)?(?:失效|过期|超时)|扫码(?:已)?超时/.test(status)
     const scan=find('.login-scan__qrcode,[class*="qrcode"],[class*="qr-code"],[class*="QRCode"]',el=>el.clientWidth>88)
-    if(scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText))return {state:'scan'}
+    const qr=!!scan||/扫码登录|扫码确认|使用抖音扫码|打开抖音扫码|抖音扫码|扫一扫登录/.test(frameText)
     if(!bili){
-      if(/验证码登录|密码登录|登录即代表/.test(frameText))return {state:'form'}
+      // Only select an existing provider tab, on a direct user action. Never
+      // activate a form, request a code, read a field or click the QR overlay.
+      const busy=/(?:访问|登录|请求|操作|获取(?:二维码|验证码)?)(?:过于|过|太|较)?频繁|请勿频繁(?:访问|登录|请求|操作)|(?:登录|请求|访问)次数(?:已达上限|过多)/
+      const method=/^(验证码登录|密码登录|短信登录)$/
+      const exclude='form,a,input,textarea,select,[type=submit],[form],[disabled],[aria-disabled=true],[aria-hidden=true],[contenteditable],article,[role=article]'
+      const hasForm=/验证码登录|密码登录|短信登录|登录即代表/.test(frameText)
+      const candidates=hasForm?[...document.querySelectorAll('button,[role=tab],a,span,div,p,h2,h3,li')].filter(el=>
+        el.childElementCount<3&&method.test(label(el))&&el.getClientRects().length>0&&
+        el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden'):[]
+      const available=candidates.filter(el=>!el.closest(exclude)&&!el.querySelector(exclude)&&
+        (qr||expired||el.closest('[role=tab],[role=tablist],[role=dialog]')||/登录即代表/.test(status)))
+      // Layout wrappers often have the same innerText as their child tab.
+      // Prefer the actual control, then the leaf whose click bubbles to it.
+      const tab=password=>{
+        const matches=available.filter(el=>(label(el)==='密码登录')===password)
+        return matches.find(el=>el.matches('[role=tab],button'))||matches.find(el=>!el.childElementCount)||matches[0]
+      }
+      const sms=tab(false),password=tab(true)
+      if(action==='smsTab'||action==='passwordTab'){
+        const el=action==='smsTab'?sms:password
+        if(!el)return {state:'form',selected:false}
+        el.scrollIntoView({block:'center',inline:'center'})
+        const b=el.getBoundingClientRect()
+        const target=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)
+        if(!target||!el.contains(target)||target.closest(exclude)||!el.isConnected||!visible(el))return {state:'form',selected:false}
+        if(!el.closest('[aria-selected=true]')&&typeof el.click==='function')el.click()
+        return {state:'form',selected:true}
+      }
+      const tabs=action==='inspect'&&(sms||password)?{tabs:{sms:!!sms,password:!!password}}:{}
+      // Keep the official form open even if only its QR request was refused.
+      if(busy.test(status)){
+        const alternatives=candidates.length>0
+        const notice=find('aside,[role=alert],[role=status],[class*="toast"],[class*="Toast"],[class*="message"],[class*="Message"]',
+          el=>label(el).length<160&&busy.test(label(el)))
+        if(alternatives||notice||status.length<170&&!document.querySelector('video'))return {state:'rateLimited',alternatives,...tabs}
+      }
+      if(expired)return {state:'qrExpired',...tabs}
+      if(qr)return {state:'scan',...tabs}
+      if(hasForm)return {state:'form',...tabs}
       const loginControl=el=>{
         const b=el.getBoundingClientRect()
         return b.top<115&&b.top>=0&&b.width<160&&b.height<=65&&label(el)==='登录'&&
@@ -66,7 +87,8 @@ export function inspect({site,video,page,action,position}) {
           if(target.isConnected&&typeof target.click==='function')target.click()
         }
       }
-    }
+    }else if(expired)return {state:'qrExpired'}
+    else if(qr)return {state:'scan'}
     return {state:'login'}
   }
   if(/当前视频不存在|视频已删除|视频已失效|稿件已失效|抱歉，出错了/.test(frameText))return bad

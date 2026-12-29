@@ -2,6 +2,7 @@ package cn.zhiyu.family
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -41,17 +42,89 @@ internal object Network {
         basic(u)
         if(allow[site]?.any{u.host==it||u.host.endsWith("."+it)}!=true)throw UnsupportedSource()
     }
-    // Only allow these nodes after an official Bilibili redirect for the same MP4 or M4S track.
-    private val deliveryHosts=setOf("sd15.huatongcloud.com","txl3.nexitech.cn")
+    // Match the shared DASH resolver. Non-standard HTTPS ports are usable only
+    // when the exact address was just issued for this CID by the signed API.
+    private val edgeUrls=linkedSetOf<String>()
+    @Volatile var edgeGeneration=0L
+        private set
+    private val edgeHost=Regex("""[a-z0-9-]{1,63}\.edge\.mountaintoys\.cn""")
+    private val mcdn=Regex("""xy[a-z0-9-]+\.mcdn\.bilivideo\.(?:com|cn)""")
+    private val prefix=Regex("""^/v1/[a-zA-Z0-9._~-]{1,512}(?=/upgcxcode/)""")
+    private val edgePath=Regex("""/upgcxcode/\d{2}/\d{2}/(\d{1,18})/[\w-]+\.m4s""")
+    private fun edgeCid(u:HttpUrl):String?{
+        if(!u.isHttps||u.username.isNotEmpty()||u.password.isNotEmpty()||u.fragment!=null||
+            u.encodedQuery.isNullOrEmpty()||u.toString().length>8192)return null
+        val edge=edgeHost.matches(u.host)
+        val path=when {
+            u.port==4483&&edge->u.encodedPath
+            u.port==8082&&u.host.startsWith("xy")&&(edge||mcdn.matches(u.host))->{
+                val token=prefix.find(u.encodedPath)?:return null
+                u.encodedPath.substring(token.value.length)
+            }
+            else->return null
+        }
+        return edgePath.matchEntire(path)?.groupValues?.get(1)
+    }
+    private fun JSONObject.clearMedia()=listOf("drm_type","is_drm","need_vip","need_pay","is_preview").none{
+        optBoolean(it)||optInt(it,0)!=0
+    }
+    internal fun rememberEdges(cid:String,text:String,generation:Long){
+        val response=runCatching{JSONObject(text)}.getOrNull()?:return
+        if(response.optInt("code",-1)!=0)return
+        val data=response.optJSONObject("data")?:return
+        val dash=data.optJSONObject("dash")?:return
+        if(!data.clearMedia()||!dash.clearMedia())return
+        val urls=linkedSetOf<String>()
+        fun consider(value:String){
+            if(value.length !in 1..8192)return
+            val u=value.toHttpUrlOrNull()?:return
+            if(edgeCid(u)==cid)urls.add(u.toString())
+        }
+        for(kind in listOf("video","audio")){
+            val rows=dash.optJSONArray(kind)?:return
+            var found=false
+            for(i in 0 until rows.length()){
+                val row=rows.optJSONObject(i)?:continue
+                val codec=row.optString("codecs")
+                val id=row.optInt("id")
+                if(!row.clearMedia())continue
+                if(kind=="video"){
+                    val w=row.optInt("width")
+                    val h=row.optInt("height")
+                    val short=minOf(w,h)
+                    val long=maxOf(w,h)
+                    if(id!=80||row.optInt("codecid")!=7||!codec.startsWith("avc1.",true)||
+                        !(short==1080&&long<=1920||long==1920&&short in 360..1079))continue
+                }else if(id !in setOf(30280,30232,30216)||codec!="mp4a.40.2")continue
+                found=true
+                consider(row.optString("baseUrl").ifBlank{row.optString("base_url")})
+                val backups=row.optJSONArray("backupUrl")?:row.optJSONArray("backup_url")?:continue
+                for(j in 0 until minOf(4,backups.length()))consider(backups.optString(j))
+            }
+            if(!found)return
+        }
+        synchronized(edgeUrls){
+            if(generation!=edgeGeneration)return
+            for(url in urls){
+                edgeUrls.remove(url)
+                edgeUrls.add(url)
+                if(edgeUrls.size>512)edgeUrls.remove(edgeUrls.first())
+            }
+        }
+    }
+    fun clearEdges()=synchronized(edgeUrls){edgeGeneration++;edgeUrls.clear()}
+    private fun allowedEdge(u:HttpUrl,site:String)=site=="bili"&&u.port!=443&&synchronized(edgeUrls){u.toString() in edgeUrls}
+    private val deliveryHost=Regex("""(?:sd[1-9]\d{0,2}\.huatongcloud\.com|txl[1-9]\d{0,2}\.nexitech\.cn|zz[1-9]\d{0,2}\.yirujs\.com)""")
     private val uploadHost=Regex("upos-[a-z0-9-]+\\.bilivideo\\.com")
     private val uploadPath=Regex("/upgcxcode/\\d{2}/\\d{2}/\\d+/[\\w-]+\\.(?:mp4|m4s)")
     internal fun deliveryRedirect(previous:HttpUrl?,next:HttpUrl,site:String):Boolean{
         return site=="bili"&&previous!=null&&previous.host.matches(uploadHost)&&previous.encodedPath.matches(uploadPath)&&
             previous.isHttps&&previous.port==443&&previous.username.isEmpty()&&previous.password.isEmpty()&&
-            next.host in deliveryHosts&&next.isHttps&&next.port==443&&next.username.isEmpty()&&next.password.isEmpty()&&
-            previous.encodedPath==next.encodedPath
+            next.host.matches(deliveryHost)&&next.isHttps&&next.port==443&&next.username.isEmpty()&&next.password.isEmpty()&&
+            previous.fragment==null&&next.fragment==null&&previous.encodedPath==next.encodedPath
     }
     private fun trackUrl(address:HttpUrl){
+        if(allowedEdge(address,"bili"))return
         check(address,"bili")
         requireUser((address.host.endsWith(".bilivideo.com")||address.host.endsWith(".bilivideo.cn"))&&
             address.encodedPath.endsWith(".m4s")&&address.fragment==null,"不支持此音视频地址")
@@ -81,7 +154,7 @@ internal object Network {
             trackUrl(m.getString("url").toHttpUrl())
             trackUrl(m.getString("audioUrl").toHttpUrl())
         }else requireUser(!m.has("audioUrl")&&!m.has("dash")&&m.getString("kind")==if(site=="cctv")"hls" else "mp4","节目来源异常")
-        check(m.getString("url").toHttpUrl(),site)
+        if(m.getString("kind")!="dash")check(m.getString("url").toHttpUrl(),site)
         if (site=="cctv" && download) {
             if(m.has("rendition"))requireUser(m.optString("rendition").matches(Regex("[0-9]{1,5}x[0-9]{1,5}@[0-9]{1,12}")),"画质标识异常")
             val seg=m.getJSONArray("segments")
@@ -126,7 +199,7 @@ internal object Network {
             open(source,site,probe=16).use{
                 val type=it.header("Content-Type").orEmpty().lowercase()
                 requireUser(site!="douyin"||!type.startsWith("text/")&&!type.startsWith("application/json"),"平台暂未提供此视频")
-                if(it.request.url.host in deliveryHosts)source else it.request.url.toString()
+                if(it.request.url.host.matches(deliveryHost))source else it.request.url.toString()
             }
         }catch(e:UnsupportedSource){""}
     }
@@ -134,7 +207,7 @@ internal object Network {
         var request=chain.request()
         var previous:HttpUrl?=null
         repeat(7){
-            if(!deliveryRedirect(previous,request.url,site))check(request.url,site)
+            if(!(previous==null&&allowedEdge(request.url,site))&&!deliveryRedirect(previous,request.url,site))check(request.url,site)
             val response=chain.proceed(request)
             if(!response.isRedirect)return@addInterceptor response
             response.use{r->
@@ -161,7 +234,7 @@ internal object Network {
         var address=url.toHttpUrl()
         var previous:HttpUrl?=null
         repeat(7){i->
-            if((i>0 || !shortLink)&&!deliveryRedirect(previous,address,site))check(address,site)
+            if((i>0||!shortLink&&!allowedEdge(address,site))&&!deliveryRedirect(previous,address,site))check(address,site)
             val request=Request.Builder().url(address)
                 .header("User-Agent",agent(site)).header("Referer",referer(site))
             if(probe>0)request.header("Range","bytes=0-"+(probe-1)) else if(offset>0)request.header("Range","bytes="+offset+"-")

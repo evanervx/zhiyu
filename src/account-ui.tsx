@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {CheckCircle2,LogOut,QrCode,RefreshCw} from 'lucide-react'
-import {call,errorMessage,setBiliSession} from './bridge'
+import {call,errorMessage,restoreBiliSession,setBiliSession} from './bridge'
 import {labels} from './catalog'
 import type {AccountSite,AccountState} from './types'
 
@@ -64,7 +64,12 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     return state
   },[apply])
   useEffect(()=>{
-    const sync=()=>{for(const site of providers)if(linked[site])void check(site,settings)}
+    const sync=()=>{
+      for(const site of providers)if(linked[site]){
+        const status=check(site,settings)
+        if(site==='bili'&&!settings)restoreBiliSession(status)
+      }
+    }
     const expired=(evt:Event)=>{
       const site:unknown=(evt as CustomEvent).detail
       if((site==='bili'||site==='douyin')&&linked[site]){
@@ -131,7 +136,7 @@ export function AccountSettings({accounts,open,confirm}:{
   }
   return <div className="setting account-setting">
     <div><strong>平台账号管理</strong>
-      <small>在官方页登录，仅在本机生效。抖音可按页面提示选验证码或扫码。</small>
+      <small>在官方页登录，仅在本机生效。抖音可选扫码、验证码或密码登录。</small>
     </div>
     <div className="connected-sites">
       {providers.map(site=>{
@@ -153,7 +158,7 @@ export function AccountSettings({accounts,open,confirm}:{
     </div>
     {seconds>0?<div className="login-pause" role="alert">
       <b>抖音提示访问太频繁</b>
-      <span>本机暂停重新打开登录页。请稍后再试，公开节目仍可观看。</span>
+      <span>请先确认手机端抖音已登录，稍后再试。倒计时仅表示本机暂停，公开节目仍可观看。</span>
     </div>:<small>登录后仍使用知屿播放器，画质和下载以平台实际提供的片源为准。</small>}
   </div>
 }

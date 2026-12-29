@@ -25,6 +25,13 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
     private var failed=false
     private var ready=false
     private var rateLimited=false
+    private var qrLimited=false
+    private val qrPath=Regex("""/(?:get_qrcode|get_qr_code|qrcode/get|qrcode/create|qr_code/get)/?$""")
+    private fun qrRequest(uri:Uri):Boolean{
+        val host=uri.host?:return false
+        return uri.scheme=="https"&&uri.port in listOf(-1,443)&&uri.userInfo==null&&
+            (host=="douyin.com"||host.endsWith(".douyin.com"))&&qrPath.containsMatchIn(uri.encodedPath.orEmpty())
+    }
     private var pageNumber=1
     private val player by lazy { activity.assets.open("platform-page.js").bufferedReader().use{it.readText()} }
     private val directory by lazy { JSONObject(activity.assets.open("directories.json").bufferedReader().use{it.readText()}) }
@@ -71,20 +78,23 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
         requireUser(album.isEmpty()||(post.isNotEmpty()&&album.length<=180),"合集信息无效")
         show(args,url,id,post,album,null,1,args.optBoolean("linked",false))
     }
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun show(args:JSONObject,url:String,id:String,post:String,album:String,site:String?,number:Int,connect:Boolean){
+    private fun bounds(args:JSONObject):FrameLayout.LayoutParams{
         val top=args.optDouble("top",0.0)
         requireUser(top>0&&top<=.8,"请收起键盘或调整窗口大小")
-        val layout=FrameLayout.LayoutParams(-1,-1).apply{
+        return FrameLayout.LayoutParams(-1,-1).apply{
             topMargin=home.paddingTop+ceil(top*(home.height-home.paddingTop-home.paddingBottom)).toInt()
             bottomMargin=home.paddingBottom
         }
+    }
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun show(args:JSONObject,url:String,id:String,post:String,album:String,site:String?,number:Int,connect:Boolean){
+        val layout=bounds(args)
         val login=site!=null&&post.isEmpty()
         if(view!=null&&(login||!failed)&&selected==url&&profile==id&&series==album&&portal==site&&linked==connect){view?.layoutParams=layout;return}
         close()
         selected=url;profile=id;video=post;series=album
         val page=WebView(activity)
-        portal=site;pageNumber=number;linked=connect;failed=false;ready=false;rateLimited=false
+        portal=site;pageNumber=number;linked=connect;failed=false;ready=false;rateLimited=false;qrLimited=false
         view=page
         if(connect)PlatformAccounts.attach(page,site?:"douyin")
         else CookieManager.getInstance().setAcceptThirdPartyCookies(page,false)
@@ -124,9 +134,11 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
                 if(r.isForMainFrame&&v===view)failed=true
             }
             override fun onReceivedHttpError(v:WebView,r:WebResourceRequest,res:WebResourceResponse){
-                if(!r.isForMainFrame||v!==view||res.statusCode<400)return
-                if(res.statusCode==429&&portal=="douyin"&&video.isEmpty())rateLimited=true
-                else failed=true
+                if(v!==view||res.statusCode<400)return
+                val busy=res.statusCode==429&&portal=="douyin"&&video.isEmpty()
+                if(r.isForMainFrame){
+                    if(busy)rateLimited=true else failed=true
+                }else if(busy&&qrRequest(r.url))qrLimited=true
             }
             override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=
                 r.url.scheme!="https"||(r.isForMainFrame&&!accepts(r.url))
@@ -158,6 +170,11 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
         val site=portal?:throw Notice("请先打开账号页面")
         requireUser(site==args.optString("site"),"页面已改变")
         val action=args.optString("action")
+        if(action=="resize"){
+            page.layoutParams=bounds(args)
+            reply(JSONObject().put("state","loading"))
+            return
+        }
         if(action=="show")page.visibility=View.VISIBLE
         if(action=="hide")page.visibility=View.INVISIBLE
         if(rateLimited){reply(JSONObject().put("state","rateLimited"));return}
@@ -169,6 +186,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView) {
         page.evaluateJavascript(code){raw->
             val state=if(page===view&&ready&&!failed&&raw!=null&&raw.length<=1500&&accepts(Uri.parse(page.url?:"")))
                 runCatching{JSONObject(raw)}.getOrNull() else null
+            if(qrLimited&&action=="inspect"&&state!=null&&state.optString("state")!="verify")state.put("qrLimited",true)
             reply(state?:waiting)
         }
     }

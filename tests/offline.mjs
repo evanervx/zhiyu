@@ -54,9 +54,9 @@ async function open(offline){
       else if(path.endsWith('getHttpVideoInfo.do')){
         body=Buffer.from(JSON.stringify({ack:'yes',play:1,public:1,is_preview:0,is_protected:0,is_invalid_copyright:0,allow_download:true,hls_url:'https://newcntv.qcloudcdn.com/demo.m3u8'}))
       }else if(/^\/demo(?:\.m3u8|\d+\.ts)$/.test(path))body=fs.readFileSync(dir+path)
-      else if(/^\/dash-[va]\.m4s$/.test(path)){
+      else if(/\/dash-[va]\.m4s$/.test(path)){
         if(Object.keys(options.headers).some(k=>k.toLowerCase()==='cookie'))throw Error('Unexpected session on media host')
-        body=fs.readFileSync(dir+path)
+        body=fs.readFileSync(dir+path.slice(path.lastIndexOf('/')))
       }
       else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
@@ -117,6 +117,11 @@ async function signedPlayback(){
         if(u.searchParams.get('bvid')===e.id){
           if(u.pathname==='/x/web-interface/view')return data({bvid:e.id,cid:e.cid,owner:{mid:e.owner},duration:17,rights:{download:1}})
           if(u.pathname==='/x/player/playurl'&&u.searchParams.get('cid')===String(e.cid)){
+            if(u.searchParams.get('fnval')==='16')globalThis.highRequests=(globalThis.highRequests||0)+1
+            if(globalThis.claimHigh){
+              if(u.searchParams.get('fnval')==='16')return data({quality:64,timelength:17000,dash:{video:[],audio:[]}})
+              return data({quality:80,format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4?logged'}]})
+            }
             if(u.searchParams.get('fnval')==='16')return data({quality:globalThis.pair?80:64,accept_quality:[80,64,16],timelength:17000,dash:globalThis.pair||{video:[],audio:[]}})
             globalThis.signedRequests.push(u.searchParams.get('qn'))
             return data({accept_quality:[80,64,16],quality:64,format:'mp4720',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4?logged'}]})
@@ -189,7 +194,29 @@ async function pairedPlayback(){
   }
   const dash={duration:17,video:[indexed(video,'dash-v.m4s',{id:80,width:1920,height:1080,codecs:'avc1.640028',codecid:7})],
     audio:[indexed(audio,'dash-a.m4s',{id:30280,codecs:'mp4a.40.2'})]}
-  await app.evaluate((_,pair)=>{globalThis.pair=pair;globalThis.attempts=[]},dash)
+  // The signed response is the sole grant for each non-default port. The
+  // preferred audio has no usable URL. An AAC fallback must preserve 1080P.
+  const part='/upgcxcode/55/01/'+e.cid+'/'
+  dash.video[0].baseUrl='https://xy123.mcdn.bilivideo.cn:8082/v1/key'+part+'dash-v.m4s?transient=do-not-store'
+  dash.audio.push({...dash.audio[0],id:30232,baseUrl:'https://test-123.edge.mountaintoys.cn:4483'+part+'dash-a.m4s?transient=do-not-store'})
+  dash.audio[0].baseUrl='https://invalid.invalid/dash-a.m4s'
+  // Simulate a transient failure followed by a misleading "high" single-file
+  // response. The retry still uses the high key, but must replace the stream.
+  await app.evaluate(()=>{globalThis.claimHigh=true})
+  await key('episode-'+e.id).click()
+  await page.waitForFunction(()=>document.querySelector('video')?.videoHeight===360)
+  await app.evaluate((_,pair)=>{globalThis.claimHigh=false;globalThis.pair=pair},dash)
+  await key('play-quality').click()
+  await key('stream-high').waitFor()
+  assert.equal(await key('stream-low').getAttribute('aria-checked'),'true')
+  assert.equal(await key('stream-high').getAttribute('aria-checked'),'false')
+  await key('stream-high').click()
+  await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.videoHeight===1080&&v.webkitAudioDecodedByteCount>0})
+  assert.equal(await page.locator('.official').count(),0)
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  console.log('PASS a single MP4 declared high but decoded at 360P is replaceable with a verified 1080P pair')
+  await app.evaluate(()=>{globalThis.attempts=[];globalThis.highRequests=0})
   async function verifyPlayer(source){
     await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.videoWidth===1920&&v.videoHeight===1080&&v.currentTime>.2&&v.webkitAudioDecodedByteCount>0})
     const measure=await page.locator('video').evaluate(v=>({width:v.videoWidth,height:v.videoHeight,audio:v.webkitAudioDecodedByteCount,duration:v.duration}))
@@ -221,6 +248,7 @@ async function pairedPlayback(){
   await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.videoHeight===1080&&v.currentTime>=9.2&&!v.seeking})
   assert.equal(await page.locator('.official').count(),0)
   assert.equal(await page.locator('video').evaluate(v=>v.paused),true)
+  assert.equal(await app.evaluate(()=>globalThis.highRequests),2,'menu choice must use the verified pair without another URL assignment')
   console.log('PASS observed MP4 resolution to verified DASH 1080P and back, position retained')
   await key('player-download').click()
   await key('ok').click()
@@ -236,6 +264,8 @@ async function pairedPlayback(){
   const requests=await app.evaluate(()=>globalThis.attempts)
   assert.ok(requests.some(x=>x[1].endsWith('dash-v.m4s')&&x[2]==='bytes='+partial.bytes+'-'))
   assert.ok(requests.some(x=>x[1].endsWith('dash-a.m4s')&&!x[2]))
+  assert.ok(requests.some(x=>x[0]==='test-123.edge.mountaintoys.cn:4483'))
+  assert.ok(requests.some(x=>x[0]==='xy123.mcdn.bilivideo.cn:8082'))
   const root=path.join(profile,'离线视频')
   assert.ok(fs.readFileSync(path.join(root,e.id+'.video')).equals(Buffer.concat([video,audio])))
   assert.doesNotMatch(fs.readFileSync(path.join(root,'offline-v1.json'),'utf8'),/do-not-store|https:|marker/)
@@ -539,6 +569,13 @@ try{
   await key('grid-planet').click()
   await key('play').click()
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.25)
+  // The earlier seek can leave ~4 s on this 17 s fixture. Start from the
+  // beginning so the end-of-video handler cannot dismiss the player first.
+  await page.locator('video').evaluate(v=>{v.currentTime=0})
+  await page.waitForFunction(()=>{
+    const v=document.querySelector('video')
+    return v&&!v.paused&&!v.seeking&&v.currentTime>.1&&v.currentTime<2
+  })
   const id=src.planet.id
   const button=key('player-download')
   assert.equal(await button.innerText(),'下载')

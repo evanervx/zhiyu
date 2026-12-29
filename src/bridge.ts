@@ -1,8 +1,8 @@
-import type { Call, NativeEvent, Quality, Target, Variant } from './types'
-import { mp4Height, qualityChoices } from './playback'
-import {androidMedia,selectDash,type HighSource} from './dash'
-import { biliProbe } from './media'
-import {biliAccountRequest} from './platform'
+import type { Call, Media, NativeEvent, Quality, Target, Variant } from './types.ts'
+import { decodedSize, mp4Height, qualityChoices } from './playback.ts'
+import {androidMedia,selectDash,type HighSource} from './dash.ts'
+import { biliProbe } from './media.ts'
+import {biliAccountRequest} from './platform.ts'
 type ResponseCallback = (id:string, ok:boolean, data:any)=>void
 declare global{
   interface Window {
@@ -35,21 +35,40 @@ export const call:Call=(async (op:string,params?:any)=>{
   })
 }) as Call
 let linkedBili=false
-export function setBiliSession(enable:boolean){linkedBili=enable}
+let accountGeneration=0
+// On a cold start the local profile check can finish after the first Play.
+// Share that check with the resolver. Never start another login or nav request.
+let restoring:Promise<unknown>|undefined
+export function restoreBiliSession(check:Promise<unknown>){
+  restoring=check
+  const done=()=>{if(restoring===check)restoring=undefined}
+  void check.then(done,done)
+}
+// The provider can assign different nodes on consecutive requests. Only keep
+// the verified menu selection in memory, for one switch in this same session.
+let inspected:{id:string;cid:string;duration:number;until:number;media:Media}|undefined
+export function setBiliSession(enable:boolean){
+  restoring=undefined
+  if(enable!==linkedBili){accountGeneration++;inspected=undefined}
+  linkedBili=enable
+}
 function expired(){
   if(!linkedBili)return
-  linkedBili=false
+  setBiliSession(false)
   window.dispatchEvent(new CustomEvent('site-expired',{detail:'bili'}))
 }
 export async function read(url:string){
   const guest=()=>call('text',{url})
-  if(!linkedBili||!biliAccountRequest(url))return guest()
+  if(!biliAccountRequest(url))return guest()
+  if(restoring)await restoring
+  if(!linkedBili)return guest()
+  const generation=accountGeneration
   let text:string
   try{text=await call('accountText',{url})}catch(err){
-    if(errorMessage(err).includes('登录已失效'))expired()
+    if(generation===accountGeneration&&errorMessage(err).includes('登录已失效'))expired()
     return guest()
   }
-  if(!linkedBili)return guest()
+  if(!linkedBili||generation!==accountGeneration)return guest()
   // Respect all explicit restrictions. An unavailable session can still play
   // ordinary public media, without sending login information to a delivery host.
   try{
@@ -74,31 +93,57 @@ export async function read(url:string){
 }
 // Use the same app-owned Bilibili session as the view check. The session is
 // never sent to CDN hosts. A guest response cannot stand in for this request.
-const signedHigh:HighSource=async(id,cid,duration)=>{
+async function signedHigh(id:string,cid:string,duration:number,menu=false):Promise<Media|undefined>{
+  if(restoring)await restoring
   const [bvid,suffix]=id.split('_p')
   if(!linkedBili||suffix&&suffix!==cid||!(duration>0))return
   const url='https://api.bilibili.com/x/player/playurl?bvid='+bvid+'&cid='+cid+'&qn=80&fnval=16&platform=pc'
   if(!biliAccountRequest(url))return
+  const generation=accountGeneration
+  if(inspected?.id===id&&inspected.cid===cid&&inspected.duration===duration&&Date.now()<inspected.until){
+    const {media}=inspected
+    if(!menu)inspected=undefined
+    return media
+  }
   try{
     const result=JSON.parse(await call('accountText',{url}))
+    if(generation!==accountGeneration)return
     if(result.code===-101){expired();return}
     if(!linkedBili||result.code!==0)return
     const media=await selectDash(id,result.data,duration,(id,url,end)=>call('biliHeader',{id,url,end}))
-    if(linkedBili)return media
+    if(linkedBili&&generation===accountGeneration&&media){
+      if(menu)inspected={id,cid,duration,until:Date.now()+45000,media}
+      return media
+    }
   }catch(err){
-    if(errorMessage(err).includes('登录已失效'))expired()
+    if(generation===accountGeneration&&errorMessage(err).includes('登录已失效'))expired()
   }
 }
-export function highSource(){return linkedBili?signedHigh:undefined}
+export function highSource():HighSource|undefined{return linkedBili||restoring?signedHigh:undefined}
 // Only inspect other renditions when the viewer opens the menu. The playing
 // rendition already has reliable dimensions from the actual video decoder.
 export function getChoices(id:string,variants:Variant[],served:Quality,pixels:string){
+  // A failed first DASH request must not permanently hide a later usable
+  // track. Recheck on an explicit menu open, never on a timer.
+  const part=variants.find(v=>v.cid&&v.duration)
+  if(linkedBili&&part){
+    const frame=decodedSize(pixels)
+    // A single MP4 can be reported as QN 80 yet actually be 720p or lower.
+    // Keep a slot for a newly verified pair, and mark only the decoded size.
+    if(served==='high'&&frame&&frame.short<=720&&frame.long<=1280){
+      served=frame.short<=360?'low':'medium'
+      if(!variants.some(v=>v.key===served))variants=[...variants,{key:served,cid:part.cid,duration:part.duration}]
+    }
+    if(served!=='high'&&!variants.some(v=>v.key==='high'))
+      variants=[{key:'high',cid:part.cid,duration:part.duration},...variants]
+  }
   return qualityChoices(variants,served,pixels,async variant=>{
     let expired=false
     let timer:number|undefined
     const inspect=async()=>{
       if(variant.key==='high'&&variant.cid&&variant.duration&&linkedBili){
-        if(await signedHigh(id,variant.cid,variant.duration))return 1080
+        const pair=await signedHigh(id,variant.cid,variant.duration,true)
+        if(pair?.shortEdge)return pair.shortEdge
         if(expired)return
       }
       const url=variant.cid?await biliProbe(id,variant,read):variant.probe
@@ -108,7 +153,7 @@ export function getChoices(id:string,variants:Variant[],served:Quality,pixels:st
       return mp4Height(Uint8Array.from(atob(sample),c=>c.charCodeAt(0)))
     }
     const deadline=new Promise<undefined>(resolve=>{
-      timer=window.setTimeout(()=>{expired=true;resolve(undefined)},5500)
+      timer=window.setTimeout(()=>{expired=true;resolve(undefined)},variant.key==='high'&&linkedBili&&variant.cid?12000:5500)
     })
     try{return await Promise.race([inspect(),deadline])}
     finally{window.clearTimeout(timer)}

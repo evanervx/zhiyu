@@ -50,3 +50,15 @@
   .connection .site-mark{display:none}
   .portal-bar .compact svg{display:none}
 }
+
+.portal-bar.with-methods .portal-buttons{flex-wrap:wrap}
+@media(max-width:1060px){
+  .portal-bar.with-methods{flex-wrap:wrap;gap:.4rem}
+  .portal-bar.with-methods .portal-text{width:100%}
+  .portal-bar.with-methods .portal-buttons{width:100%;justify-content:flex-end}
+  .portal-bar.with-methods .portal-buttons .compact{padding:0 .65rem}
+}
+@media(max-width:520px){
+  :root:not([data-device=tv]) .portal-bar.with-methods .portal-buttons .compact{padding:0 .37rem}
+  .portal-bar.with-methods .portal-buttons{justify-content:space-between}
+}

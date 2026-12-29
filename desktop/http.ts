@@ -1,6 +1,7 @@
 import https from 'node:https'
 import type { IncomingMessage } from 'node:http'
-import {maxIndex,trackUrl,validIndex} from '../src/dash.ts'
+import {dashRows,edgeCid,maxIndex,tracks,trackUrl,validIndex} from '../src/dash.ts'
+import {biliAccountRequest} from '../src/platform.ts'
 import { checkUrl, UnsupportedSource } from '../src/media.ts'
 import type { Site, Media } from '../src/types.ts'
 
@@ -23,14 +24,39 @@ export function metaSite(link: string, expand=false): Site {
   }
   throw Error('暂不支持此来源')
 }
+// Alternative ports are opt-in for one exact track returned by the app's
+// authenticated metadata request. Never accept a renderer-supplied CDN list.
+const edgeUrls=new Set<string>()
+export function clearEdges(){edgeUrls.clear()}
+export function rememberEdges(request:string,text:string){
+  if(!biliAccountRequest(request)||!request.endsWith('&fnval=16&platform=pc'))return
+  const cid=new URL(request).searchParams.get('cid')
+  try{
+    const result=JSON.parse(text)
+    const rows=result.code===0&&dashRows(result.data)
+    if(!rows)return
+    for(const row of [...rows.video,...rows.audio]){
+      for(const url of tracks(row)){
+        if(edgeCid(new URL(url))!==cid)continue
+        edgeUrls.delete(url)
+        edgeUrls.add(url)
+        if(edgeUrls.size>512)edgeUrls.delete(edgeUrls.values().next().value!)
+      }
+    }
+  }catch{} // An invalid metadata response never grants a new destination.
+}
+function allowedTrack(raw:string){
+  const url=trackUrl(raw)
+  return !!url&&(!new URL(url).port||edgeUrls.has(url))
+}
 export function guardMedia(id:string, media: Media, saving=false) {
   const site=/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)?'bili':/^\d{16,22}$/.test(id)?'douyin':/^VIDE\w{10,60}$/.test(id)?'cctv':null
   if(!site||site!==media?.site)throw Error('节目来源不一致')
   if(media.kind==='dash'){
-    if(site!=='bili'||!trackUrl(media.url)||!media.audioUrl||!trackUrl(media.audioUrl)||
+    if(site!=='bili'||!allowedTrack(media.url)||!media.audioUrl||!allowedTrack(media.audioUrl)||
       media.url===media.audioUrl||!validIndex(media.dash,media.size))throw Error('音视频索引无效')
   }else if(media.kind!==(site==='cctv'?'hls':'mp4')||media.audioUrl||media.dash)throw Error('节目来源不一致')
-  checkUrl(media.url,site)
+  if(media.kind!=='dash')checkUrl(media.url,site)
   if(media.rendition!==undefined&&(media.kind!=='hls'||typeof media.rendition!=='string'||!/^\d{1,5}x\d{1,5}@\d{1,12}$/.test(media.rendition)))throw Error('画质标识异常')
   if(saving && media.kind==='hls'){
     if(!media.segments || !media.segments.length || media.segments.length>2000)throw Error('分集清单异常')
@@ -48,7 +74,7 @@ function requestOnce(url: string, site: Site, range?: string, signal?: AbortSign
     req.on('error',reject)
   })
 }
-// Two delivery nodes observed on older Bilibili uploads. Never accept a direct
+// Only numbered nodes reached from an official upload URL. Never accept a direct
 // link to either host or let a redirect switch the file, service or credentials.
 export function deliveryRedirect(previous:string|undefined,next:string,site:Site){
   if(!previous||site!=='bili')return false
@@ -56,15 +82,16 @@ export function deliveryRedirect(previous:string|undefined,next:string,site:Site
   return /^upos-[a-z0-9-]+\.bilivideo\.com$/.test(from.hostname)
     && /^\/upgcxcode\/\d{2}\/\d{2}\/\d+\/[\w-]+\.(?:mp4|m4s)$/.test(from.pathname)
     && from.protocol==='https:'&&!from.port&&!from.username&&!from.password
-    && ['sd15.huatongcloud.com','txl3.nexitech.cn'].includes(to.hostname)
+    && /^(?:sd[1-9]\d{0,2}\.huatongcloud\.com|txl[1-9]\d{0,2}\.nexitech\.cn|zz[1-9]\d{0,2}\.yirujs\.com)$/.test(to.hostname)
     && to.protocol==='https:'&&!to.port&&!to.username&&!to.password
-    && to.pathname===from.pathname
+    && !from.hash&&!to.hash&&to.pathname===from.pathname
 }
 export async function remote(link:string,site:Site,range?:string,signal?:AbortSignal,expand=false) {
   let url=link,previous:string|undefined
   for(let i=0;i<=6;i++){
     const delivery=deliveryRedirect(previous,url,site)
-    if(!delivery&&(!expand || i>0))checkUrl(url,site)
+    const edge=i===0&&site==='bili'&&edgeUrls.has(url)
+    if(!delivery&&!edge&&(!expand || i>0))checkUrl(url,site)
     const res=await requestOnce(url,site,range,signal)
     const status=res.statusCode || 0
     if(status>=300 && status<400 && res.headers.location) {
@@ -83,7 +110,7 @@ export async function remote(link:string,site:Site,range?:string,signal?:AbortSi
   throw Error('链接重定向过多')
 }
 export async function biliHeader(id:string,url:string,end:number){
-  if(!/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)||!trackUrl(url)||!Number.isSafeInteger(end)||end<63||end>=maxIndex)
+  if(!/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)||!allowedTrack(url)||!Number.isSafeInteger(end)||end<63||end>=maxIndex)
     throw Error('不支持此音视频索引')
   const {res}=await remote(url,'bili','bytes=0-'+end,AbortSignal.timeout(5000))
   try{

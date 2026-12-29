@@ -28,8 +28,12 @@ async function mock(page){
       if(op==='signOut'){s[site]='guest';return reply()}
       if(op==='platformAction'){
         if(action==='login')s.loginActions=(s.loginActions||0)+1
+        if(action==='smsTab'||action==='passwordTab'){
+          s.tabActions=[...s.tabActions||[],action]
+          return reply({state:'form',selected:true})
+        }
         if(action==='toggle')s.paused=!s.paused
-        if(!s.item&&s.loginMessage)return reply({state:s.loginMessage,alternatives:s.alternatives})
+        if(!s.item&&s.loginMessage)return reply({state:s.loginMessage,alternatives:s.alternatives,tabs:s.tabs,qrLimited:s.qrLimited})
         return reply(s.item?{state:'watch',width:1280,height:720,duration:240,position:18,paused:s.paused,quality:'locked'}:{state:'scan'})
       }
       if(op==='text'||op==='accountText'){
@@ -254,6 +258,28 @@ async function controls(browser){
     await simulated('https://www.douyin.com/', '<video></video><article>登录次数过多</article><button type="submit" onclick="window.bad=true">登录</button>')
     assert.equal((await page.evaluate(inspect,dy)).state,'loading')
     assert.equal(await page.evaluate(()=>window.bad),undefined)
+    await simulated('https://www.douyin.com/login',`
+      <h2>扫码登录</h2>
+      <form onsubmit="window.sent=true;return false"><button>密码登录</button></form>
+      <div role="tablist"><button type="button" role="tab" onclick="window.method='otp'">验证码登录</button>
+      <div><span role="tab" onclick="window.method='pass'">密码登录</span></div></div>
+      <aside>访问太频繁，请稍后再试</aside><p>二维码失效</p>
+      <button onclick="window.sent=true">获取验证码</button>
+      <button onclick="window.reloads=true">点击刷新</button>`)
+    const press=action=>page.evaluate(inspect,{site:'douyin',action})
+    const warning=await press('inspect')
+    assert.deepEqual(warning,{state:'rateLimited',alternatives:true,tabs:{sms:true,password:true}})
+    assert.equal(await page.evaluate(()=>window.method),undefined)
+    assert.equal((await press('passwordTab')).selected,true)
+    assert.equal(await page.evaluate(()=>window.method),'pass')
+    assert.equal((await press('smsTab')).selected,true)
+    assert.equal(await page.evaluate(()=>window.method),'otp')
+    await page.locator('[role=tablist]').evaluate(el=>el.remove())
+    assert.equal((await press('passwordTab')).selected,false)
+    assert.equal(await page.evaluate(()=>!!(window.sent||window.reloads)),false)
+    await page.evaluate(()=>document.title='安全验证')
+    assert.equal((await press('passwordTab')).state,'verify')
+    console.log('PASS only user-selected tabs, no form submission, SMS or QR refresh')
     const post='7532731746203274536'
     await simulated('https://www.douyin.com/video/'+post,'<p>发布时间：2025-07-30 15:26</p><video></video>')
     const f=await page.evaluate(inspect,{site:'douyin',video:post,action:'inspect'})
@@ -275,8 +301,15 @@ async function loginProtection(browser,issues,mode,w,h){
     // The click must produce feedback without starting a second request.
     await page.evaluate(()=>{window.checks.holdCheck=true})
     await key('settings').click()
+    const hidden=mode==='mobile'&&w===1024?await page.addStyleTag({content:'.portal-bar{display:none!important}'}):null
     await key('login-douyin').click()
+    if(hidden){
+      await page.waitForSelector('.portal-bar',{state:'attached'})
+      assert.equal(await page.evaluate(()=>window.checks.requests.includes('openPlatform')),false)
+      await hidden.evaluate(el=>el.remove())
+    }
     await key('portal-login').waitFor()
+    assert.equal(await page.evaluate(()=>window.checks.requests.filter(s=>s==='openPlatform').length),1)
     assert.equal(await key('portal-reload').getAttribute('aria-disabled'),'true')
     assert.equal(await key('portal-login').getAttribute('aria-disabled'),'false')
     await key('portal-reload').evaluate(el=>el.click())
@@ -339,7 +372,18 @@ async function loginProtection(browser,issues,mode,w,h){
     await prompt('扫码')
     await page.waitForFunction(()=>window.checks.platform==='douyin')
     assert.equal(await page.evaluate(()=>window.checks.loginActions),undefined)
-    await page.evaluate(()=>{window.checks.alternatives=true})
+    await page.evaluate(()=>{Object.assign(window.checks,{qrLimited:true,tabs:{sms:true,password:true}})})
+    await signal('qrExpired')
+    await prompt('暂勿刷新')
+    const noReload=await page.evaluate(()=>window.checks.requests.filter(x=>x==='openPlatform').length)
+    await key('portal-password').click()
+    await prompt('填写账号和密码')
+    await key('portal-sms').click()
+    await prompt('填写手机号和验证码')
+    assert.deepEqual(await page.evaluate(()=>window.checks.tabActions),['passwordTab','smsTab'])
+    assert.equal(await page.evaluate(()=>window.checks.requests.filter(x=>x==='openPlatform').length),noReload)
+    assert.ok(await page.locator('.portal-bar').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().bottom<innerHeight*.65))
+    await page.evaluate(()=>{window.checks.alternatives=true;window.checks.qrLimited=false})
     await signal('rateLimited')
     await prompt('暂勿刷新')
     await signal('qrExpired')

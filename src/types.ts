@@ -66,6 +66,8 @@ export interface Media {
   audioUrl?: string
   dash?: DashIndex
   portrait?: boolean
+  shortEdge?: number
+  displayEdge?: number
   fixedQuality?: boolean
   variants?: Variant[]
   served?: Quality
@@ -93,11 +95,11 @@ export interface ProfileCards {
 export type AccountSite='bili'|'douyin'
 export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
 export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
-export type SiteAction='inspect'|'login'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
-export type PlatformFrame={state:'loading'|'login'|'scan'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';alternatives?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
+export type SiteAction='inspect'|'resize'|'login'|'smsTab'|'passwordTab'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
+export type PlatformFrame={state:'loading'|'login'|'scan'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';alternatives?:boolean;qrLimited?:boolean;tabs?:{sms:boolean;password:boolean};selected?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
 export interface Calls {
   openPlatform: [PlatformRequest,void]
-  platformAction: [{site:AccountSite;action:SiteAction;position?:number},PlatformFrame]
+  platformAction: [{site:AccountSite;action:SiteAction;position?:number;top?:number},PlatformFrame]
   accountState: [{site:AccountSite;verify?:boolean},AccountState]
   signOut: [{site:AccountSite},void]
   accountText: [{url:string},string]

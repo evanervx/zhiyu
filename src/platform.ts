@@ -1,5 +1,14 @@
 import type {AccountSite,PlatformRequest,Selection} from './types.ts'
 
+// Observe only a refusal of the provider's own QR creation request. Unrelated
+// telemetry, recommendation and image responses must not disable sign-in.
+export function douyinQrRequest(raw:string){
+  try{
+    const u=new URL(raw)
+    return u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&/(^|\.)douyin\.com$/.test(u.hostname)&&
+      /\/(?:get_qrcode|get_qr_code|qrcode\/get|qrcode\/create|qr_code\/get)\/?$/.test(u.pathname)
+  }catch{return false}
+}
 export function accountSite(input:unknown):AccountSite{
   if(input!=='bili'&&input!=='douyin')throw Error('不支持此平台账号')
   return input

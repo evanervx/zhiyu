@@ -51,7 +51,7 @@ class OfflineInstrumentation:Instrumentation(){
             check(android.os.Build.MODEL.contains("sdk",true)||android.os.Build.HARDWARE=="ranchu")
             val path="/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4"
             val source=("https://upos-sz-mirrorhw.bilivideo.com"+path+"?a=1").toHttpUrl()
-            for(host in listOf("sd15.huatongcloud.com","txl3.nexitech.cn")){
+            for(host in listOf("sd15.huatongcloud.com","txl3.nexitech.cn","txl6.nexitech.cn","zz10.yirujs.com")){
                 val target=("https://"+host+path+"?b=2").toHttpUrl()
                 check(Network.deliveryRedirect(source,target,"bili"))
                 val fragment=path.replace(".mp4",".m4s")
@@ -66,6 +66,7 @@ class OfflineInstrumentation:Instrumentation(){
                 check(runCatching{Network.check(target,"bili")}.isFailure)
             }
             pass("Bilibili same-file redirect restriction")
+            checkEdgeTracks()
             if(accountCheck)checkLocalAccounts(app)
             Transfers.init(app)
             if(app.isTv()){
@@ -198,11 +199,15 @@ class OfflineInstrumentation:Instrumentation(){
     private fun checkLoginPage(app:Context){
         val reader=app.assets.open("platform-page.js").bufferedReader().use{it.readText()}
         val html="""<!doctype html><meta charset=utf-8><h2>扫码登录</h2><p>二维码失效<br>点击刷新</p>
-            <div>验证码登录</div><aside>访问太频繁，请稍后再试</aside>"""
+            <div role="tablist"><button type="button" role="tab" onclick="window.mode=1">验证码登录</button>
+            <button type="button" role="tab" onclick="window.mode=2">密码登录</button></div>
+            <form><button onclick="window.sent=true">发送验证码</button></form><aside>访问太频繁，请稍后再试</aside>"""
         val code="""(()=>{
             $reader
             const state=()=>ZhiyuSite.inspect({site:'douyin',action:'inspect'}).state
-            const results=[state()]
+            const tab=action=>ZhiyuSite.inspect({site:'douyin',action})
+            const results=[state(),tab('inspect').tabs?.sms,tab('passwordTab').selected,window.mode,
+                tab('smsTab').selected,window.mode,!!window.sent]
             for(const tag of ['aside','p','h2']){
                 document.querySelector(tag).remove()
                 results.push(state())
@@ -216,6 +221,7 @@ class OfflineInstrumentation:Instrumentation(){
         var result=""
         runOnMainSync{
             page=android.webkit.WebView(app)
+            page.layout(0,0,1000,780)
             page.settings.blockNetworkLoads=true
             page.settings.javaScriptEnabled=true
             page.webViewClient=object:android.webkit.WebViewClient(){
@@ -227,9 +233,9 @@ class OfflineInstrumentation:Instrumentation(){
         }
         try{
             check(latch.await(15,TimeUnit.SECONDS)){"Local login fixture timed out"}
-            check(result=="""["rateLimited","qrExpired","scan","form","verify"]"""){"Unexpected login states $result"}
+            check(result=="""["rateLimited",true,true,2,true,1,false,"qrExpired","scan","form","verify"]"""){"Unexpected login states $result"}
         }finally{runOnMainSync{page.destroy()}}
-        pass("Android WebView detects rate limit before expired QR, scan, form and verification")
+        pass("Android WebView rate limit, password and SMS tabs without sending, expired QR, scan, form and verification")
     }
     private fun testTree(ctx:Context){
         val start=Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -268,6 +274,37 @@ class OfflineInstrumentation:Instrumentation(){
         return JSONObject().put("site","bili").put("kind","dash").put("size",video+audio)
             .put("url","https://test.bilivideo.com/dash-v.m4s").put("audioUrl","https://test.bilivideo.com/dash-a.m4s")
             .put("dash",JSONObject().put("video",JSONObject().put("bytes",video)).put("audio",JSONObject().put("bytes",audio)))
+    }
+    private fun checkEdgeTracks(){
+        val cid="79425803"
+        val path="/upgcxcode/03/58/$cid/79425803-1-30080.m4s?qa=one"
+        fun allow(url:String,id:String=cid,paid:Boolean=false,generation:Long=Network.edgeGeneration){
+            val content="""{"code":0,"data":{"need_pay":$paid,"dash":{
+                "video":[{"id":80,"width":1920,"height":1080,"codecid":7,"codecs":"avc1.640028","baseUrl":"$url"}],
+                "audio":[{"id":30280,"codecs":"mp4a.40.2","base_url":"https://test.bilivideo.com/audio.m4s"}]}}}"""
+            Network.rememberEdges(id,content,generation)
+        }
+        fun allowed(url:String)=runCatching{Network.validate(bvid,dash().put("url",url),true)}.isSuccess
+        for(base in listOf("https://xy123.mcdn.bilivideo.cn:8082/v1/key",
+            "https://xy123.edge.mountaintoys.cn:8082/v1/key","https://ab-123.edge.mountaintoys.cn:4483")){
+            val url=base+path
+            Network.clearEdges()
+            allow(url,"111");allow(url,paid=true)
+            check(!allowed(url))
+            allow(url)
+            check(allowed(url)&&!allowed(url+"b"))
+            check(runCatching{Network.validate(bvid,mp4().put("url",url))}.isFailure)
+            for(bad in listOf(url.replace("https:","http:"),url.replace(".cn:",".cn.invalid:"),
+                url.replace("upgcxcode","other"),url.replace(".m4s",".mp4"),url+"#part")){
+                allow(bad)
+                check(!allowed(bad))
+            }
+            val oldGeneration=Network.edgeGeneration
+            Network.clearEdges()
+            allow(url,generation=oldGeneration)
+            check(!allowed(url))
+        }
+        pass("DASH edge addresses require exact HTTPS URL, CID and unprotected signed response")
     }
     private fun runFiles(dest:Destination){
         dest.verifyWritable()

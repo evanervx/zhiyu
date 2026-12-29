@@ -86,7 +86,7 @@ test('publication checks precede any playback or download request', async()=>{
 test('Bilibili delivery nodes require a matching official MP4 redirect on every request',()=>{
   const path='/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4'
   const source='https://upos-sz-mirrorhw.bilivideo.com'+path+'?a=1'
-  for(const host of ['sd15.huatongcloud.com','txl3.nexitech.cn']){
+  for(const host of ['sd15.huatongcloud.com','txl3.nexitech.cn','txl6.nexitech.cn','zz10.yirujs.com']){
     const dest='https://'+host+path+'?a=2'
     assert.ok(deliveryRedirect(source,dest,'bili'))
     const track=source.replace('.mp4','.m4s'),target=dest.replace('.mp4','.m4s')

@@ -6,12 +6,12 @@ import path from 'node:path'
 import type {Calls,PlatformFrame} from '../src/types.ts'
 
 import {accountSession,isolate} from './accounts.ts'
-import {allowPlatform,platformTarget} from '../src/platform.ts'
+import {allowPlatform,douyinQrRequest,platformTarget} from '../src/platform.ts'
 import type {PlatformRequest} from '../src/types.ts'
 
 // External pages never receive the application preload, local media scheme or
 // native bridge. The isolated observer only sees vetted control requests.
-type Panel={view:WebContentsView;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;failed?:boolean;rateLimited?:boolean;top:number;portal?:PlatformRequest;linked?:boolean}
+type Panel={view:WebContentsView;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;failed?:boolean;rateLimited?:boolean;qrLimited?:boolean;top:number;portal?:PlatformRequest;linked?:boolean}
 let active:Panel|undefined
 const ui=(file:string)=>readFileSync(path.join(__dirname,'../ui',file),'utf8')
 export function closeProfile(){
@@ -24,6 +24,7 @@ export function closeProfile(){
   }
   if(!s.view.webContents.isDestroyed()){
     const state=s.view.webContents.session
+    if(s.portal?.site==='douyin'&&!s.portal.video)state.webRequest.onCompleted(null)
     s.view.webContents.close()
     if(!s.portal&&!s.linked)void state.clearStorageData().catch(()=>{})
     else void state.cookies.flushStore().catch(()=>{})
@@ -40,12 +41,15 @@ export function openPlatform(win:BrowserWindow,p:PlatformRequest){
   const url=platformTarget(p)
   showSite(win,url,{url,profile:'',portal:{site:p.site,video:p.video,page:p.page,top:p.top},top:p.top})
 }
+function panelBounds(win:BrowserWindow,top:number){
+  if(!Number.isFinite(top)||top<=0||top>.8)throw Error('窗口太小，请放大窗口')
+  const [width,height]=win.getContentSize(),y=Math.ceil(height*top)
+  return {x:0,y,width,height:height-y}
+}
 function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'>){
   const {profile,portal}=p
   const login=!!portal&&!portal.video
-  if(!Number.isFinite(p.top)||p.top<=0||p.top>.8)throw Error('窗口太小，请放大窗口')
-  const [width,height]=win.getContentSize(),y=Math.ceil(height*p.top)
-  const bounds={x:0,y,width,height:height-y}
+  const bounds=panelBounds(win,p.top),width=bounds.width
   if(active?.url===url&&active.profile===profile&&active.series===p.series&&active.linked===p.linked&&(login||!active.failed)){
     active.view.setBounds(bounds)
     if(portal)active.view.webContents.setZoomFactor(Math.min(1,width/1060))
@@ -59,6 +63,12 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'>){
   active={...p,view,win}
   const web=view.webContents
   const failed=()=>{if(active?.view===view)active.failed=true}
+  if(login&&portal.site==='douyin'){
+    isolated.webRequest.onCompleted({urls:['https://*.douyin.com/*']},event=>{
+      if(active?.view===view&&event.webContentsId===web.id&&event.statusCode===429&&douyinQrRequest(event.url))
+        active.qrLimited=true
+    })
+  }
   web.setWindowOpenHandler(()=>({action:'deny'}))
   web.on('did-navigate',(_event,_url,status)=>{
     if(active?.view===view&&portal?.site==='douyin'&&!portal.video&&status===429)active.rateLimited=true
@@ -99,6 +109,12 @@ export async function platformAction(args:Calls['platformAction'][0]){
   if(s.rateLimited)return {state:'rateLimited'}
   if(s.failed||web.isDestroyed())return {state:'unavailable'}
   const {action,position}=args
+  if(action==='resize'){
+    const bounds=panelBounds(s.win,args.top??0)
+    s.view.setBounds(bounds)
+    web.setZoomFactor(Math.min(1,bounds.width/1060))
+    return {state:'loading'}
+  }
   if(action==='hide'||action==='show')s.view.setVisible(action==='show')
   if(!allowPlatform(s.portal,web.getURL()))return {state:'loading'}
   // A single-use port works after DOM creation even while unrelated images or
@@ -117,6 +133,7 @@ export async function platformAction(args:Calls['platformAction'][0]){
     catch{port2.close();finish({state:'loading'})}
   })
   if(active!==s||web.isDestroyed()||!allowPlatform(s.portal,web.getURL()))return {state:'loading'}
+  if(s.qrLimited&&action==='inspect'&&frame.state!=='verify')return {...frame,qrLimited:true}
   return frame
 }
 export async function readProfile(advance:boolean){
