@@ -88,7 +88,7 @@ export function ProfilePanel({source,existing,close,apply,linked}:{
     const place=async()=>{
       if(!bar.current)return
       const top=bar.current.getBoundingClientRect().bottom/innerHeight
-      try{await call('openProfile',{channel:channel.id,video,series,top,linked});return true}
+      try{await call('openProfile',{channel:channel.origin||channel.id,video,series,top,linked});return true}
       catch(err){if(!disposed)notify(errorMessage(err));return false}
     }
     if(!reading)clearLoad()

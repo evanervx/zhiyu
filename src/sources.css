@@ -1,0 +1,47 @@
+.card .card-origins{display:flex;align-items:center;flex-wrap:wrap;line-height:1.46;font-size:.76rem;font-weight:600;margin:.18rem 0 .11rem}
+.card-origins [data-site]{display:inline-flex;align-items:center;color:#c2cfdd}
+.card-origins [data-site]+[data-site]{margin-left:.75em}
+.card-origins [data-site]::before{content:"";width:.49em;height:.49em;border-radius:50%;margin-right:.36em;background:currentColor}
+.card-origins [data-site=bili]{color:#8dd9ff}
+.card-origins [data-site=douyin]{color:#9ae4d8}
+.card-origins [data-site=cctv]{color:#ffbca7}
+.card-origins [data-site=tencent]{color:#f0cd94}
+.card-origins [data-current=false]{color:#a8b5c5}
+.card-origins [data-current=false]::before{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
+.description .hero-actions{flex-wrap:wrap}
+.site-switch{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:.17rem;border:1px solid #ffffff38;background:#0c111b99;border-radius:2rem;text-shadow:none}
+.site-switch button{min-width:3.8rem;height:2.62rem;justify-content:center;color:#d2dbe5;font-weight:500;border-radius:1.8rem;font-size:.94rem;padding:0 .94rem}
+.site-switch button[aria-pressed=true]{color:#ffda99;background:#ffc87822;box-shadow:inset 0 0 0 1px #ffca7b60;font-weight:650}
+.site-switch button:hover{background:#ffffff1f}
+.site-switch button:focus-visible,.keyboard .site-switch button:focus{position:relative;z-index:1;outline:3px solid #fff;outline-offset:1px}
+.detail .availability,.availability{display:inline-block;flex:none;line-height:1.42;font-size:.9em;vertical-align:baseline;white-space:nowrap;border-radius:.36em;padding:0 .46em;margin-right:.55em;letter-spacing:0}
+.detail .availability.power,.availability.power{color:#ffe1ad;background:#f6b76525}
+.detail .availability.gone,.availability.gone{color:#e4e8ec;background:#9aa7ba30}
+.detail .now .availability{margin-right:0}
+.detail .series button.active .series-count{color:inherit;opacity:.85}
+.manager .channel-preview small{white-space:normal;line-height:1.45}
+.hero .metadata{flex-wrap:wrap}
+:root:not([data-device=tv]) .site-switch button{min-height:42px}
+@media(max-width:780px){
+  :root:not([data-device=tv]) .description .site-switch{width:100%;max-width:24rem}
+  :root:not([data-device=tv]) .description .site-switch button{flex:1;min-height:42px}
+  .card .card-origins{font-size:max(.72rem,11px)}
+  .manager .channel-preview small{font-size:max(.74rem,11px)}
+}
+@media(max-width:480px){
+  :root:not([data-device=tv]) .description .site-switch{max-width:none}
+  .manager .channel-row .pairing{color:#9ae4d8}
+  .manager .channel-row .pairing span{display:none}
+  .manager .channel-preview .thumb{width:3.3rem;height:3rem}
+}
+
+/* On a remote the selector must stay directly to the right of the bookmark. */
+html[data-device=tv] .description.paired .hero-actions{flex-wrap:nowrap;gap:.78rem;width:108%}
+html[data-device=tv] .description.paired .hero-actions .action{padding:0 .92rem}
+html[data-device=tv] .description.paired .site-switch button{padding:0 .7rem;min-width:3.6rem}
+html[data-device=tv].no-flex-gap .description.paired .hero-actions>*+*{margin-left:.78rem}
+@media(max-width:360px) and (max-height:640px){
+  :root:not([data-device=tv]) .description.paired{padding-top:calc(var(--nav) + 43vw + 1rem)}
+  :root:not([data-device=tv]) .description.paired .backdrop .art-frame{height:42vw}
+  :root:not([data-device=tv]) .description.paired .intro{margin:.65rem 0 .8rem}
+}

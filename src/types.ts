@@ -4,6 +4,10 @@ export type Target = 'tv' | 'mobile' | 'windows'
 export type Topic = 'history' | 'science' | 'earth' | 'art' | 'fun' | 'world' | 'tech'
 export interface Channel {
   id: string
+  origin?: string
+  peer?: string
+  manual?: boolean
+  reference?: number
   name: string
   alias?: string
   owner?: string
@@ -25,6 +29,7 @@ export interface Episode extends VideoStats {
   series?: string
   number?: number
   listed?: number
+  exclusive?: boolean
   image?: string
   link?: string
   duration?: string
@@ -51,9 +56,12 @@ export interface Job {
   error?: string
   stamp: number
 }
-export type Quality = 'high' | 'medium' | 'low'
+export type Preset = 'high' | 'medium' | 'low'
+export type Quality = Preset | 'sd' | `more${number}`
+export interface WebLevel {url:string;width:number;height:number;bitrate:number}
+export type WebRequest={id:string;profile:string;linked:boolean}
 export interface DouyinRange {url:string;header:string;total:number}
-export interface Variant {key:Quality; height?:number; bandwidth?:number; probe?:string; cid?:string; duration?:number}
+export interface Variant {key:Quality; height?:number; bandwidth?:number; probe?:string; web?:boolean; backup?:string; exclusive?:boolean; cid?:string; duration?:number}
 export interface Choice {key:Quality; height:number; label:string; detail:string; current:boolean}
 export type PlayMode = 'online' | 'offline'
 export type Kind = 'hls' | 'mp4' | 'dash'
@@ -69,6 +77,8 @@ export interface Media {
   portrait?: boolean
   shortEdge?: number
   displayEdge?: number
+  exclusive?: boolean
+  onlineOnly?: boolean
   fixedQuality?: boolean
   variants?: Variant[]
   served?: Quality
@@ -104,6 +114,7 @@ export interface Calls {
   accountState: [{site:AccountSite;verify?:boolean},AccountState]
   signOut: [{site:AccountSite},void]
   accountText: [{url:string},string]
+  douyinLevels: [WebRequest,WebLevel[]]
   openProfile: [{channel:string;video?:string;series?:string;top:number;linked?:boolean}, void]
   readProfile: [{advance:boolean}, ProfileCards]
   closeProfile: [undefined, void]

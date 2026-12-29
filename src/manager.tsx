@@ -6,6 +6,7 @@ import {channelFields} from './directory'
 import {art,labels,match,topicKeys,topics} from './catalog'
 import {Empty,Original,tv} from './views'
 import {focusKey} from './focus'
+import {counterpart,siteShort,sitesOf,sourceText,sourceCounts,siteOf,sourceId} from './sources'
 import './manager.css'
 
 export type Editing={channel:Channel;draft?:ImportResult}
@@ -14,18 +15,19 @@ type Actions={
   removed:string[]
   counts:Record<string,number>
   episodes:Record<string,Episode[]>
-  open:(channel:Channel)=>void
+  open:(channel:Channel,other:boolean)=>void
   edit:(channel:Channel)=>void
   discard:(channel:Channel)=>void
   restore:(channel:Channel)=>void
   add:(channel?:boolean)=>void
+  link:(c:Channel)=>void
 }
-export function Manager({channels,counts,episodes,removed,open,edit,discard,restore,add}:Actions){
+export function Manager({channels,counts,episodes,removed,open,edit,discard,restore,add,link}:Actions){
   const [query,setQuery]=useState(''),[tab,setTab]=useState<string>('all')
   const deleted=tab==='removed'
   const current=channels.filter(c=>!removed.includes(c.id))
   const options=[['all','全部'],['bili','B 站'],['douyin','抖音'],['cctv','央视网'],['tencent','腾讯视频'],['removed','已删除']]
-  const shown=channels.filter(c=>removed.includes(c.id)===deleted&&(tab==='all'||deleted||(c.source||c.site)===tab)&&match(query,c))
+  const shown=channels.filter(c=>removed.includes(c.id)===deleted&&(tab==='all'||deleted||sitesOf(c).some(site=>site===tab))&&match(query,c))
   const jump=(index:number)=>{
     if(!tv&&!document.documentElement.classList.contains('keyboard'))return
     requestAnimationFrame(()=>{
@@ -51,15 +53,21 @@ export function Manager({channels,counts,episodes,removed,open,edit,discard,rest
       className={tab===v?'active':''} aria-pressed={tab===v} onClick={()=>setTab(v)}>{name}{v==='removed'?' · '+removed.length:''}</button>)}</div>
     {deleted&&<p className="manage-tip">删除后，频道会从片库中移出。下载和观看记录保留在本机，恢复后可继续使用。</p>}
     {shown.length>0?<div className="channel-list">{shown.map((c,index)=>{
-      const count=counts[c.id]||0,site=c.source||c.site
-      const cover=!art(c.id)?episodes[c.id]?.find(e=>!!e.image)||episodes[c.id]?.[0]:undefined
+      const site=siteOf(c)
+      const other=!!c.peer&&tab!=='all'&&!deleted&&tab!==site
+      const id=other?c.peer!:sourceId(c)
+      const count=counts[id]||0
+      const partner=counterpart(c)
+      const pairing=c.manual?'取消关联':partner&&!c.peer?'关联'+siteShort[partner]:''
+      const cover=id!==c.id||!art(c.id)?episodes[id]?.find(e=>!!e.image)||episodes[id]?.[0]:undefined
       return <div className="channel-row" key={c.id} data-channel={c.id}>
-        <button className="channel-preview" disabled={deleted} data-key={'managed-'+c.id} onClick={()=>open(c)}>
+        <button className="channel-preview" disabled={deleted} data-key={'managed-'+c.id} onClick={()=>open(c,other)}>
           <div className="thumb"><Original id={c.id} ep={cover}/></div>
-          <div><b>{c.name}</b><small>{labels[site]} · {c.age}+ · {c.pending?'暂未接入':count?(count+(site==='cctv'?' 集':' 条')):'待添加作品'}</small></div>
+          <div><b>{c.name}</b><small>{c.peer?sourceCounts(c,counts):labels[site]+' · '+(c.pending?'暂未接入':count?(count+(site==='cctv'?' 集':' 条')):'待添加作品')} · {c.age}+</small></div>
         </button>
         {deleted?<button className="link restore" data-key={'restore-'+c.id} aria-label={'恢复 '+c.name} onClick={()=>{restore(c);jump(index)}}><RotateCcw/>恢复</button>:<>
           <button className="link" data-key={'edit-'+c.id} aria-label={'修改 '+c.name} onClick={()=>edit(c)}><Pencil/><span>修改</span></button>
+          {pairing&&<button className="link pairing" data-key={'pair-'+c.id} aria-label={pairing+' '+c.name} title={pairing} onClick={()=>link(c)}><Link2/><span>{pairing}</span></button>}
           <button className="link discard" data-key={'delete-'+c.id} aria-label={'删除 '+c.name} onClick={()=>discard(c)}><Trash2/><span>删除</span></button>
         </>}
       </div>
@@ -103,7 +111,7 @@ export function ChannelEditor({entry,save,close,restore}:{entry:Editing;save:(v:
       <div className="edit-body">
         <div className="edit-origin">
           <div className="thumb">{art(c.id)||preview?<Original id={c.id} ep={preview}/>:<Film/>}</div>
-          <div><b>{labels[c.source||c.site]}{restore.name?' · '+restore.name:''}</b>
+          <div><b>{c.peer?sourceText(c):labels[c.source||c.site]}{restore.name?' · '+restore.name:''}</b>
             <small>{entry.draft?(entry.draft.parts.length?'本次加入 '+entry.draft.parts.length+' 集，可在频道中继续添加':'保存后打开频道，点「更新作品」读取主页'):'修改仅在本机生效，原片源保持不变'}</small></div>
         </div>
         <label>频道名称<input data-key="edit-name" aria-label="频道名称" maxLength={60} value={name} placeholder="给这个频道起个名字" onClick={keyboard} onChange={e=>{setName(e.target.value);setError('')}}/></label>

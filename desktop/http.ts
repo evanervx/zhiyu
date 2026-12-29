@@ -1,8 +1,9 @@
 import https from 'node:https'
 import type { IncomingMessage } from 'node:http'
-import {dashRows,edgeCid,maxIndex,tracks,trackUrl,validIndex} from '../src/dash.ts'
+import {dashTiers,dashRows,edgeCid,maxIndex,tracks,trackUrl,validIndex} from '../src/dash.ts'
+import {cleanWebLevels} from '../src/web-levels.ts'
 import {biliAccountRequest} from '../src/platform.ts'
-import { checkUrl, douyinSelector, UnsupportedSource } from '../src/media.ts'
+import { checkUrl, douyinSelector, shareItem, UnsupportedSource } from '../src/media.ts'
 import type { Site, Media } from '../src/types.ts'
 
 const mobile='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
@@ -33,9 +34,12 @@ export function rememberEdges(request:string,text:string){
   const cid=new URL(request).searchParams.get('cid')
   try{
     const result=JSON.parse(text)
-    const rows=result.code===0&&dashRows(result.data)
-    if(!rows)return
-    for(const row of [...rows.video,...rows.audio]){
+    if(result.code!==0)return
+    const tiers=Object.values(dashTiers).flatMap(qn=>{
+      const rows=dashRows(result.data,qn)
+      return rows?[...rows.video,...rows.audio]:[]
+    })
+    for(const row of new Set(tiers)){
       for(const url of tracks(row)){
         if(edgeCid(new URL(url))!==cid)continue
         edgeUrls.delete(url)
@@ -49,9 +53,45 @@ function allowedTrack(raw:string){
   const url=trackUrl(raw)
   return !!url&&(!new URL(url).port||edgeUrls.has(url))
 }
+// Web renditions are online-only and tied to the exact work. Never accept
+// arbitrary page URLs for byte requests, or grant authority across logouts.
+const webTracks=new Map<string,{id:string;until:number}>()
+const sharedTracks=new Map<string,{url:string;until:number}>()
+export function clearDouyinLevels(){webTracks.clear();sharedTracks.clear()}
+// A non-selector, direct public MP4 may also coexist with account options.
+// Only allow probes of an exact public CDN URL just returned for that work.
+function rememberShare(link:string,body:string){
+  const id=/^https:\/\/www\.iesdouyin\.com\/share\/video\/(\d{16,22})\/$/.exec(link)?.[1]
+  if(!id)return
+  try{
+    const raw=shareItem(body,id)?.video?.play_addr?.url_list?.[0]
+    if(typeof raw!=='string'||raw.length>8192)return
+    const url=checkUrl(raw.replace(/^http:/,'https:'),'douyin')
+    const address=new URL(url)
+    if(!address.hostname.endsWith('.douyinvod.com')||address.hash)return
+    if(sharedTracks.size>=40)sharedTracks.delete(sharedTracks.keys().next().value!)
+    sharedTracks.set(id,{url,until:Date.now()+120000})
+  }catch{} // A missing or restricted share grants no new probe.
+}
+export function rememberDouyinLevels(id:string,raw:unknown){
+  if(!/^\d{16,22}$/.test(id))return []
+  const rows=cleanWebLevels(raw)
+  for(const row of rows){
+    webTracks.delete(row.url)
+    webTracks.set(row.url,{id,until:Date.now()+120000})
+    if(webTracks.size>256)webTracks.delete(webTracks.keys().next().value!)
+  }
+  return rows
+}
+function canInspect(id:string,url:string){
+  const grant=webTracks.get(url)
+  return grant?.id===id&&grant.until>Date.now()
+}
 export function guardMedia(id:string, media: Media, saving=false) {
   const site=/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/.test(id)?'bili':/^\d{16,22}$/.test(id)?'douyin':/^VIDE\w{10,60}$/.test(id)?'cctv':null
   if(!site||site!==media?.site)throw Error('节目来源不一致')
+  if(saving&&(media.exclusive||media.onlineOnly||webTracks.has(media.url)))throw Error('此片源仅支持在线播放')
+  if(media.onlineOnly&&!canInspect(id,media.url))throw Error('画质链接已失效，请重新打开节目')
   if(media.kind==='dash'){
     if(site!=='bili'||!allowedTrack(media.url)||!media.audioUrl||!allowedTrack(media.audioUrl)||
       media.url===media.audioUrl||!validIndex(media.dash,media.size))throw Error('音视频索引无效')
@@ -156,7 +196,8 @@ async function boundedHeader(res:IncomingMessage,limit:number){
 // and never accept caller-supplied offsets on unrelated sites or signed URLs.
 export async function douyinRange(id:string,url:string,start:number) {
   guardMedia(id,{kind:'mp4',site:'douyin',url})
-  if(!douyinSelector(url)||!Number.isSafeInteger(start)||start<0||start>0xffffffff)
+  const shared=sharedTracks.get(id)
+  if(!(douyinSelector(url)||canInspect(id,url)||shared?.url===url&&shared.until>Date.now())||!Number.isSafeInteger(start)||start<0||start>0xffffffff)
     throw Error('无效的抖音画质请求')
   const limit=start?2048:16384
   const result=await remote(url,'douyin','bytes='+start+'-'+(start+limit-1),AbortSignal.timeout(5000))
@@ -200,7 +241,9 @@ export async function metadata(url:string,expand=false){
   const site=metaSite(url,expand)
   const {res,url:final}=await remote(url,site,undefined,AbortSignal.timeout(28000),expand)
   if(expand){ res.destroy(); return final }
-  return readText(res)
+  const body=await readText(res)
+  if(site==='douyin')rememberShare(url,body)
+  return body
 }
 export function mediaType(site:Site, url:string) {
   return site==='cctv' && new URL(url).pathname.endsWith('.ts')?'video/mp2t':'video/mp4'

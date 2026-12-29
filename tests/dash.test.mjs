@@ -6,6 +6,8 @@ import {identify} from '../src/directory.ts'
 import {readPage} from '../src/uploads.ts'
 import channels from '../src/channels.json' with {type:'json'}
 import programs from '../src/programs.json' with {type:'json'}
+import peers from '../src/catalog-sources.json' with {type:'json'}
+import {peersFor} from '../src/sources.ts'
 import {guardMedia,biliHeader,rememberEdges,clearEdges} from '../desktop/http.ts'
 import {playlist} from '../desktop/dash.ts'
 
@@ -161,6 +163,19 @@ function framed(w,h,displayWidth=w,encodedWidth=w){
   const response={...media,dash:{...media.dash,video:[{...media.dash.video[1],width:w,height:h,baseUrl:v,SegmentBase:source.ranges}]}}
   return {response,read:async(_,link)=>link===v?source.header:audio.header}
 }
+test('each standard DASH menu entry uses its own verified frame and playable audio',async()=>{
+  for(const [key,qn,w,h]of [['medium',64,1280,720],['medium',64,720,1280],['sd',32,852,480],['low',16,640,360]]){
+    const p=framed(w,h),row=p.response.dash.video[0]
+    row.id=qn
+    const choice=await selectDash(id,p.response,10,p.read,key)
+    assert.equal(choice?.shortEdge,Math.min(w,h))
+    assert.equal(choice?.served,key)
+    assert.equal(choice?.audioUrl,a)
+    assert.equal(await selectDash(id,p.response,10,p.read,'high'),undefined)
+    row.is_preview=1
+    assert.equal(await selectDash(id,p.response,10,p.read,key),undefined)
+  }
+})
 test('ordinary QN80 uses measured dimensions including wide, tall, non-square and rotated video',async()=>{
   for(const [width,height,display=width]of [[1920,960],[1920,810],[1080,1920],[888,1920,889],[1440,1080]]){
     const p=framed(width,height,display)
@@ -229,12 +244,13 @@ test('only exact signed tracks for the requested CID can use alternative CDN por
   assert.deepEqual(tracks({baseUrl:legal[0]+suffix,backupUrl:[v]}),[v,legal[0]+suffix])
 })
 test('every catalog Bilibili episode routes both playback and download to its own signed high source (offline fixtures)',async t=>{
-  const sites=channels.filter(c=>(c.source||c.site)==='bili'&&!c.pending)
+  const sites=[...channels,...peersFor(channels,peers)].filter(c=>(c.source||c.site)==='bili'&&!c.pending)
+  const library={...programs,...Object.fromEntries(Object.values(peers).map(p=>[p.id,p.rows]))}
   const seen=new Set(),posts=new Set()
   let paths=0
   for(const channel of sites){
-    assert.ok(programs[channel.id]?.length)
-    for(const episode of programs[channel.id]){
+    assert.ok(library[channel.id]?.length)
+    for(const episode of library[channel.id]){
       const {id,cid}=episode
       assert.equal(channel.owner,episode.owner)
       assert.match(id,/^BV[a-zA-Z0-9]{10}(?:_p\d{1,18})?$/)
@@ -242,6 +258,12 @@ test('every catalog Bilibili episode routes both playback and download to its ow
       assert.ok(!seen.has(id))
       const [bvid,part]=id.split('_p')
       if(part)assert.equal(part,cid)
+      if(episode.exclusive){
+        await assert.rejects(resolveMedia({channel,episode},true,async()=>JSON.stringify(
+          {code:0,data:{bvid,cid,owner:{mid:channel.owner},rights:{download:1},is_upower_exclusive:true}}
+        )),/仅支持/)
+        continue
+      }
       seen.add(id);posts.add(bvid)
       const view=JSON.stringify({code:0,data:{bvid,cid,owner:{mid:channel.owner},rights:{download:1},pages:[{cid,duration:10}]}})
       const fetch=async url=>{
@@ -262,7 +284,7 @@ test('every catalog Bilibili episode routes both playback and download to its ow
     }
   }
   assert.equal(paths,seen.size*2)
-  assert.ok(sites.length>=33&&seen.size>=10793)
+  assert.ok(sites.length>=51&&seen.size>=15105)
   t.diagnostic(sites.length+' channels / '+posts.size+' posts / '+seen.size+' parts / '+paths+' offline resolutions')
 })
 test('user-added channel, imported part and a newly listed item share the same resolver and verified menu selection',async()=>{

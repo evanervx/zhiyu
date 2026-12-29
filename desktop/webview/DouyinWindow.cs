@@ -26,6 +26,7 @@ namespace Zhiyu {
         public double top {get; set;}
         public double position {get; set;}
         public bool advance {get; set;}
+        public bool linked {get; set;}
     }
 
     internal sealed partial class DouyinWindow : Form {
@@ -203,6 +204,11 @@ namespace Zhiyu {
                 Core.WindowCloseRequested+=(s,e)=>BeginInvoke((Action)UserClosed);
                 Core.NavigationStarting+=(s,e)=>{
                     if(e.Uri=="about:blank" && page==null)return;
+                    if(scan!=null){
+                        Uri uri;
+                        if(!Parse(e.Uri,out uri)||!WorkPage(uri))e.Cancel=true;
+                        return;
+                    }
                     if(!Allowed(e.Uri)){ e.Cancel=true;return; }
                     loaded=false;
                 };
@@ -225,6 +231,11 @@ namespace Zhiyu {
                     if(page!=null && Allowed(Core.Source)) { loaded=true;Fit();Title(); }
                 };
                 Core.WebResourceResponseReceived+=LoginResponse;
+                Core.WebResourceResponseReceived+=WorkResponse;
+#if !FIXTURE
+                Core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
+#endif
+                Core.WebResourceRequested+=LimitDocument;
                 Core.ProcessFailed+=(s,e)=>{
                     if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited ||
                        e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited)BeginInvoke((Action)Stop);
@@ -436,6 +447,7 @@ namespace Zhiyu {
         async Task<object> Run(Command arg){
             switch(arg.op){
                 case "state":return await State();
+                case "levels":return await ReadLevels(arg);
                 case "logout":await SignOut();return true;
                 case "open":Open(arg);return true;
                 case "close":ClosePage();return true;

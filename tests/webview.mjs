@@ -57,6 +57,7 @@ async function close(){
 const v='1234567890123456789'
 const p='MS4w'+'x'.repeat(44)
 const official=()=>call('openPlatform',{site:'douyin',video:v,top:.13})
+const levels=(linked,profile=p)=>call('douyinLevels',{id:v,profile,linked})
 const profile=(top=.14)=>call('openProfile',{channel:'user-d-'+p,linked:true,top})
 async function playAndList(){
  await official()
@@ -97,6 +98,9 @@ async function playAndList(){
 try{
  await launch('accept')
  assert.equal(await local(),'guest')
+ assert.deepEqual(await levels(false),[{width:1280,height:720,bitrate:4000,url:'https://fixture.douyinvod.com/online'}])
+ assert.deepEqual(await levels(true),[])
+ console.log('PASS guest quality, blocks DRM and unrelated hosts')
  await key('settings').click()
  await key('login-douyin').click()
  await key('portal-back').waitFor()
@@ -112,6 +116,10 @@ try{
  assert.equal(snapshots[0].requests,1)
  assert.equal(snapshots[0].checks,2)
  console.log('PASS connected from settings, one login page, no credential transfer')
+ assert.deepEqual(await levels(true),[{width:1920,height:1080,bitrate:4000,url:'https://fixture.douyinvod.com/online'}])
+ assert.deepEqual(await levels(true,p+'y'),[])
+ assert.deepEqual(await levels(false),[])
+ console.log('PASS saved session quality, wrong author and wrong session rejected')
  // The fixture idles guest hosts after 2.6 s. Only this browser process has
  // observed the two checks, even if a persisted marker survives a restart.
  await wait(3500)

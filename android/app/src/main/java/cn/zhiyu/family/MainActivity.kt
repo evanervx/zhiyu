@@ -27,6 +27,7 @@ class MainActivity:Activity(){
     private val io=Executors.newFixedThreadPool(4)
     private var selecting:String?=null
     private var official:OfficialPage?=null
+    private val levels=DouyinLevels(this)
     private val origin="appassets.androidplatform.net"
     private var ready=false
     private val home by lazy { "https://"+origin+"/index.html" }
@@ -136,7 +137,7 @@ class MainActivity:Activity(){
             val receiver=data?.getParcelable<ResultReceiver>("reply")?:return
             val video=data.getString("id")
             val quality=data.getString("quality")
-            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||resultCode !in PlayerRequestCode.SOURCE..PlayerRequestCode.DOWNLOAD||quality !in listOf("high","medium","low")){
+            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||resultCode !in PlayerRequestCode.SOURCE..PlayerRequestCode.DOWNLOAD||!validStreamKey(quality)){
                 receiver.send(RESULT_CANCELED,null)
                 return
             }
@@ -206,6 +207,10 @@ class MainActivity:Activity(){
                     val p=JSONObject(args)
                     val result:Any?=when(method){
                         "text","expand" -> Network.text(p.getString("url"),method=="expand")
+                        "douyinLevels" -> {
+                            runOnUiThread{levels.read(p){answer(id,it)}}
+                            return@execute
+                        }
                         "accountState","accountText","signOut" -> {
                             runOnUiThread{
                                 if(isDestroyed||isFinishing)return@runOnUiThread
@@ -213,6 +218,7 @@ class MainActivity:Activity(){
                                     val site=if(method=="accountText")"bili" else p.getString("site")
                                     if(method=="signOut"){
                                         official?.close()
+                                        if(site=="douyin"){levels.cancel();Network.clearDouyinLevels()}
                                         PlatformAccounts.signOut(site){ok->answer(id,if(ok)null else "退出未完成，请重试",ok)}
                                     }else{
                                         val manager=PlatformAccounts.manager(site)
@@ -231,6 +237,7 @@ class MainActivity:Activity(){
                             runOnUiThread{
                                 if(isDestroyed||isFinishing)return@runOnUiThread
                                 try{
+                                    if(method=="openPlatform"||method=="openProfile")levels.cancel()
                                     val panel=official?:OfficialPage(c,web).also{official=it}
                                     when(method){
                                         "openProfile" -> {panel.open(p);answer(id)}
@@ -312,7 +319,7 @@ class MainActivity:Activity(){
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
     override fun onDestroy(){
         playerReply=null;activeId=null;downloadRequest=0
-        official?.close();io.shutdownNow()
+        levels.cancel();official?.close();io.shutdownNow()
         if(::web.isInitialized){web.removeJavascriptInterface("ZhiyuAndroid");web.destroy()}
         super.onDestroy()
     }

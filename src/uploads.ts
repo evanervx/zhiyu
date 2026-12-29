@@ -1,3 +1,4 @@
+import {isExclusive,restrictedPost} from './access.ts'
 import {biliStats} from './statistics.ts'
 import {biliParts,checkedImage,durationLabel,parseJson,recommendable} from './media.ts'
 import type {Channel,Episode} from './types.ts'
@@ -23,13 +24,12 @@ export function readPage(source:string,owner:string):PageBatch{
   let skipped=0,other=0
   for(const v of list as Data[]){
     if(String(v?.upper?.mid)!==owner){other++;continue}
-    const rights=v.rights
-    if(!rights||v.type!==2||!/^BV[a-zA-Z0-9]{10}$/.test(v.bv_id)||typeof v.title!=='string'||!v.title.trim()||
-      rights.pay||rights.ugc_pay||rights.arc_pay||rights.movie||rights.ugc_pay_preview||v.is_upower_exclusive||
-      v.is_upower_play||v.is_preview||v.is_paid||v.badge?.text?.includes('专属')||!recommendable(v.bv_id,v.title)){
+    const exclusive=isExclusive(v)
+    if(!v.rights||v.type!==2||!/^BV[a-zA-Z0-9]{10}$/.test(v.bv_id)||typeof v.title!=='string'||!v.title.trim()||
+      (!exclusive&&restrictedPost(v))||!recommendable(v.bv_id,v.title,exclusive)){
       skipped++;continue
     }
-    const base:Episode={id:v.bv_id,owner,title:v.title.trim().slice(0,165),
+    const base:Episode={id:v.bv_id,owner,...(exclusive?{exclusive:true}:{}),title:v.title.trim().slice(0,165),
       image:checkedImage(v.cover),...biliStats(v),
       duration:durationLabel(Number(v.duration))}
     const parts=Array.isArray(v.pages)?v.pages:[]

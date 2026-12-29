@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { biliHeader, douyinRange, guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
 import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
-import {accountState,accountText,signOut} from './accounts.ts'
+import {accountState,accountText,douyinLevels,signOut} from './accounts.ts'
 import {bindEdge} from './douyin-edge.ts'
 import {openPlatform,platformAction,openProfile,readProfile,closeProfile} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
@@ -162,6 +162,7 @@ app.whenReady().then(()=>{
       switch(method) {
         case 'accountState': return await accountState(p.site,p.verify===true)
         case 'accountText': return await accountText(p.url)
+        case 'douyinLevels': return await douyinLevels(p)
         case 'signOut': closeProfile();return await signOut(p.site)
         case 'openPlatform': return await openPlatform(windowRef!,p)
         case 'platformAction': return await platformAction(p)

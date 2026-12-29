@@ -6,6 +6,7 @@ import path from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import programs from '../src/programs.json' with {type:'json'}
 import channels from '../src/channels.json' with {type:'json'}
+import power from '../src/exclusive-programs.json' with {type:'json'}
 const packaged=process.env.ZHIYU_EXE
 const dir=path.resolve('.tools/sample')
 if(!fs.existsSync(path.join(dir,'demo.m3u8')))throw Error('Run tests/make-fixtures.mjs with FFmpeg first')
@@ -62,6 +63,10 @@ async function open(offline){
       else if(path==='/aweme/v1/playwm/'&&globalThis.qaHigh){
         const ratio=url.searchParams.get('ratio')
         body=ratio==='540p'?binary:ratio==='1080p'&&!globalThis.qaOnly720?globalThis.qaHigh:globalThis.qaMedium
+      }
+      else if(url.host==='fixture.douyinvod.com'&&path==='/companion.mp4'){
+        if(Object.keys(options.headers).some(k=>k.toLowerCase()==='cookie'))throw Error('Unexpected session on media host')
+        body=globalThis.qaHigh
       }
       else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
@@ -166,28 +171,37 @@ async function douyinPlayback(){
   console.log('PASS Douyin misleading 720 metadata and low default, real 1080 and 720 decodes, sparse menu, paused switch back')
   await page.keyboard.press('Escape')
   await page.locator('video').waitFor({state:'detached'})
-  await app.evaluate(({session},id)=>{
+  await app.evaluate(({session},{id,profile})=>{
     globalThis.qaOnly720=true
-    globalThis.officialViews=0
-    // A local page in the QA profile models the provider's ordinary menu.
-    // A higher locked tier must not be clicked. No real login or web traffic.
-    session.fromPartition('persist:zhiyu-douyin').protocol.handle('https',req=>{
-      if(req.url!=='https://www.douyin.com/video/'+id)return new Response('denied',{status:403})
-      globalThis.officialViews++
-      return new Response(`<!DOCTYPE html><meta charset="utf-8">
-        <div class="xgplayer"><video muted width="480" height="270" src="data:video/mp4;base64,${globalThis.qaMedium.toString('base64')}"></video>
-        <div class="xgplayer-controls"><button>智能</button>
-        <ul><li aria-disabled="true" onclick="window.locked=true">4K 会员</li>
-        <li onclick="switchQuality()">1080P 超清</li><li>720P</li></ul></div></div>
-        <script>function switchQuality(){
-          const v=document.querySelector('video'),pos=v.currentTime
-          if(window.locked)return
-          v.pause()
-          v.src='data:video/mp4;base64,${globalThis.qaHigh.toString('base64')}'
-          v.currentTime=pos
-        }</script>`,{headers:{'Content-Type':'text/html'}})
+    globalThis.inAppLevels=false
+    globalThis.scanDocs=0
+    // Synthetic first-party document in an isolated partition. No account
+    // or media from a live provider. It only publishes levels when enabled.
+    session.fromPartition('persist:zhiyu-douyin').protocol.handle('https',async req=>{
+      if(req.url==='https://www.douyin.com/video/'+id){
+        globalThis.scanDocs++
+        if(globalThis.inAppLevels){
+          // Stress the lifetime of the offscreen view while its first page
+          // is loading. This session is local to the synthetic test process.
+          const {Session}=process.getBuiltinModule('node:inspector')
+          const inspector=new Session()
+          inspector.connect()
+          try{
+            await new Promise((done,fail)=>inspector.post('HeapProfiler.collectGarbage',err=>err?fail(err):done()))
+            globalThis.readerGc=true
+          }finally{inspector.disconnect()}
+        }
+        return new Response('<!DOCTYPE html><meta charset="utf-8"><script>fetch("/aweme/v1/web/aweme/detail/?aweme_id='+id+'").then(r=>r.json())</script>',{headers:{'Content-Type':'text/html'}})
+      }
+      if(req.url==='https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id='+id){
+        const avc={width:1920,height:1080,url_list:['https://fixture.douyinvod.com/companion.mp4']}
+        const locked={width:3840,height:2160,url_list:['https://fixture.douyinvod.com/locked.mp4']}
+        const bit_rate=globalThis.inAppLevels?[{play_addr:avc,bit_rate:8000},{play_addr:locked,is_drm:1}]:[]
+        return Response.json({status_code:0,aweme_detail:{aweme_id:id,author:{sec_uid:profile},video:{bit_rate}}})
+      }
+      return new Response('denied',{status:403})
     })
-  },id)
+  },{id,profile:src.qiuzhi.profile})
   await row.click()
   await expectSize(720)
   await page.locator('video').evaluate(v=>{v.pause();v.currentTime=4})
@@ -197,26 +211,49 @@ async function douyinPlayback(){
   const text=await page.locator('.quality-menu').innerText()
   assert.doesNotMatch(text,/1080P/)
   assert.equal((text.match(/720P/g)||[]).length,1)
-  assert.equal(await key('douyin-official').isVisible(),true)
+  assert.equal(await key('douyin-official').count(),0)
+  assert.doesNotMatch(text,/播放器|试播|网页|应用内打开/)
   await page.keyboard.press('ArrowUp')
-  assert.equal(await key('douyin-official').evaluate(b=>b===document.activeElement),true)
-  assert.equal(await app.evaluate(()=>globalThis.officialViews),0)
-  await key('douyin-official').click()
-  await page.waitForFunction(()=>document.querySelector('.portal-copy small')?.innerText.includes('1920 × 1080'))
-  assert.equal(await app.evaluate(()=>globalThis.officialViews),1)
-  const frame=await page.evaluate(()=>window.ZhiyuDesktop.call('platformAction',{site:'douyin',action:'inspect'}))
-  assert.ok(frame.position>=4&&frame.position<10)
-  assert.equal(frame.height,1080)
-  await key('site-normal').click()
+  assert.ok(await page.locator('.quality-menu [role=menuitemradio]:focus').count())
+  await page.keyboard.press('Escape')
   await expectSize(720)
-  await page.locator('video').evaluate(v=>v.pause())
-  assert.ok(await page.locator('video').evaluate((v,pos)=>Math.abs(v.currentTime-pos)<1,frame.position))
-  console.log('PASS in-app Douyin official handoff only by explicit click, best unlocked option, seek and return via local page')
+  assert.equal(await page.locator('.official').count(),0)
+  assert.ok(await page.locator('video').evaluate(v=>v.paused&&Math.abs(v.currentTime-4)<.5))
+  console.log('PASS logged-in Douyin menu contains only playable quality choices and keeps position')
   await app.evaluate(()=>{globalThis.qaOnly720=false})
   await key('play-quality').click()
   await checkMenu(3)
   await key('stream-high').click()
   await expectSize(1080)
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await app.evaluate(()=>{globalThis.inAppLevels=true;globalThis.qaOnly720=true;globalThis.scanDocs=0})
+  await page.reload()
+  await key('nav-explore').click()
+  await key('grid-qiuzhi').click()
+  await row.click()
+  await expectSize(1080)
+  await page.locator('video').evaluate(v=>{v.pause();v.currentTime=3})
+  await key('play-quality').click()
+  await checkMenu(3)
+  assert.equal(await key('stream-more1080').getAttribute('aria-checked'),'true')
+  assert.doesNotMatch(await page.locator('.quality-menu').innerText(),/2160P|试播|网页|官方播放器/)
+  await page.locator('.quality-menu button').filter({hasText:'720P'}).click()
+  await expectSize(720)
+  await key('play-quality').click()
+  await checkMenu(3)
+  await key('stream-more1080').click()
+  await expectSize(1080)
+  assert.ok(await page.locator('video').evaluate(v=>v.paused&&Math.abs(v.currentTime-3)<.5))
+  assert.equal(await app.evaluate(()=>globalThis.readerGc),true)
+  assert.equal(await app.evaluate(()=>globalThis.scanDocs),1)
+  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('companion.mp4')),false)
+  assert.equal(await app.evaluate(()=>globalThis.attempts.some(r=>r[1]==='/locked.mp4')),false)
+  assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),1)
+  console.log('PASS signed web 1080, public 720 and 360, user 720 -> 1080, no external player or private URL persisted')
+  // The original public source, never the online-only address, must be used
+  // by the download, even while viewing the signed rendition.
+  await app.evaluate(()=>{globalThis.qaOnly720=false})
   await key('player-download').click()
   await key('ok').click()
   const job=await wait(id,j=>j.state==='done')
@@ -230,7 +267,8 @@ async function douyinPlayback(){
 async function signedPlayback(){
   const episode=programs.langhua.find(e=>e.id==='BV1NA1CzFEzJ')
   assert.ok(episode?.title.includes('烧烤幕后'))
-  await app.evaluate(async({session},e)=>{
+  const charge=power.historytalk[0]
+  await app.evaluate(async({session},{e,charge})=>{
     const b=session.fromPartition('persist:zhiyu-bili')
     await b.cookies.set({url:'https://api.bilibili.com/',name:'SESSDATA',value:'isolated-test-marker',secure:true,httpOnly:true})
     globalThis.signedRequests=[]
@@ -239,6 +277,17 @@ async function signedPlayback(){
       const data=body=>Response.json({code:0,data:body})
       if(u.host==='api.bilibili.com'){
         if(u.pathname==='/x/web-interface/nav')return data({isLogin:true})
+        if(u.searchParams.get('bvid')===charge.id){
+          if(u.pathname==='/x/web-interface/view')return data({bvid:charge.id,cid:charge.cid,
+            owner:{mid:charge.owner},duration:17,rights:{download:1},is_upower_exclusive:true,is_upower_preview:true,
+            is_upower_play:!!globalThis.qaGrant})
+          if(u.pathname==='/x/player/playurl'&&u.searchParams.get('cid')===String(charge.cid)){
+            globalThis.chargeUrls=(globalThis.chargeUrls||0)+1
+            if(u.searchParams.get('fnval')==='16')return data({quality:64,timelength:17000,dash:{video:[],audio:[]}})
+            return data({quality:16,format:'mp4',timelength:17000,is_preview:!!globalThis.qaPreview,
+              durl:[{url:'https://test.bilivideo.com/sample.mp4?power-test',length:17000}]})
+          }
+        }
         if(u.searchParams.get('bvid')===e.id){
           if(u.pathname==='/x/web-interface/view')return data({bvid:e.id,cid:e.cid,owner:{mid:e.owner},duration:17,rights:{download:1}})
           if(u.pathname==='/x/player/playurl'&&u.searchParams.get('cid')===String(e.cid)){
@@ -255,12 +304,40 @@ async function signedPlayback(){
       }
       return new Response('unexpected destination',{status:403})
     })
-  },episode)
+  },{e:episode,charge})
   await page.evaluate(()=>localStorage.setItem('zhiyu-sites-1',JSON.stringify({bili:true,douyin:false})))
   await page.reload()
   await key('settings').click()
   await key('logout-bili').waitFor()
   await key('default-high').click()
+  await key('nav-explore').click()
+  await key('grid-historytalk').click()
+  await page.getByTitle('充电专属',{exact:true}).click()
+  const locked=key('episode-'+charge.id)
+  const denied=async()=>{
+    await locked.click()
+    await page.locator('.toast').filter({hasText:'观看权限'}).waitFor()
+    assert.equal(await page.locator('video,.official').count(),0)
+  }
+  await denied()
+  assert.equal(await app.evaluate(()=>globalThis.chargeUrls||0),0)
+  await app.evaluate(()=>{globalThis.qaGrant=true;globalThis.qaPreview=true})
+  await locked.click()
+  await page.locator('.toast').filter({hasText:'本集暂时无法'}).waitFor()
+  assert.equal(await page.locator('video,.official').count(),0)
+  await app.evaluate(()=>{globalThis.qaPreview=false})
+  await locked.click()
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.3)
+  assert.equal(await key('play-source').innerText(),'在线播放')
+  assert.equal(await key('player-download').count(),0)
+  assert.equal(await page.locator('.official').count(),0)
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  const count=await app.evaluate(()=>{globalThis.qaGrant=false;return globalThis.chargeUrls})
+  await denied()
+  assert.equal(await app.evaluate(()=>globalThis.chargeUrls),count)
+  assert.equal(await state(charge.id),undefined)
+  console.log('PASS simulated charge-only denied, preview blocked, fully entitled in-app video, no transfer, grant revoked')
   await key('nav-explore').click()
   await key('grid-langhua').click()
   const row=key('episode-'+episode.id)

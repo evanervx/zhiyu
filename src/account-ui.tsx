@@ -1,6 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {CheckCircle2,LogOut,QrCode,RefreshCw} from 'lucide-react'
-import {call,errorMessage,restoreBiliSession,setBiliSession,target} from './bridge'
+import {call,errorMessage,restoreBiliSession,restoreDouyinSession,setBiliSession,setDouyinSession,target} from './bridge'
 import {labels} from './catalog'
 import type {AccountSite,AccountState} from './types'
 
@@ -46,6 +46,7 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     }
     if(state==='verified'||state==='guest')warned.current[site]=false
     if(site==='bili')setBiliSession(active(state))
+    else setDouyinSession(active(state))
     change(old=>({...old,[site]:state}))
   },[])
   const current=useRef(linked)
@@ -69,7 +70,7 @@ export function useAccounts(settings:boolean,note:(v:string)=>void){
     const sync=()=>{
       for(const site of providers)if(linked[site]){
         const status=check(site,settings)
-        if(site==='bili'&&!settings)restoreBiliSession(status)
+        if(!settings)(site==='bili'?restoreBiliSession:restoreDouyinSession)(status)
       }
     }
     const expired=(evt:Event)=>{

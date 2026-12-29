@@ -48,11 +48,12 @@ test('read beyond short/empty filtered pages, do not double count cursor or mult
     result.push(...batch.rows)
   }
   assert.deepEqual(urls,[pageAddress(an.owner),pageAddress(an.owner,'98'),pageAddress(an.owner,'97')])
-  assert.equal(result.length,3)
-  assert.equal(postCount(result),2)
-  assert.equal(result[2].cid,'32')
-  assert.equal(result[2].duration,'2:35')
-  assert.match(result[2].title,/02 · 山/)
+  assert.equal(result.length,4)
+  assert.equal(postCount(result),3)
+  assert.equal(result[1].exclusive,true)
+  assert.equal(result[3].cid,'32')
+  assert.equal(result[3].duration,'2:35')
+  assert.match(result[3].title,/02 · 山/)
 })
 test('malformed or repeated pages never count as successful completion',async()=>{
   assert.throws(()=>readPage(response([],true),an.owner))

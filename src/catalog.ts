@@ -1,6 +1,9 @@
 import rawChannels from './channels.json'
 import rawEpisodes from './programs.json'
 import photos from './artwork.json'
+import alternatives from './catalog-sources.json'
+import power from './exclusive-programs.json'
+import {peersFor,sourceText,validLinks,type LinkMap,type Peers} from './sources'
 import {durationLabel, parseJson} from './media'
 import type {Directory} from './directory'
 import {identify,readDirectory} from './directory'
@@ -10,7 +13,10 @@ import {isQuality} from './playback'
 import type { Channel, Episode, Progress, Site, Topic, Quality } from './types'
 
 export const channels=rawChannels as Channel[]
-export const programs=rawEpisodes as Record<string,Episode[]>
+export const peers=alternatives as unknown as Peers
+const companionRecords=peersFor(channels,peers)
+export const programs:Record<string,Episode[]>={...rawEpisodes,...Object.fromEntries(Object.values(peers).map(p=>[p.id,p.rows]))}
+for(const [key,items] of Object.entries(power))programs[key]=[...programs[key],...items]
 export interface Artwork {image:string;avatar?:string;source:string;post?:string;reference?:number;listing?:number}
 export const artwork=photos as Record<string,Artwork>
 export const labels: Record<Site,string>={bili:'哔哩哔哩',douyin:'抖音',cctv:'央视网',tencent:'腾讯视频'}
@@ -32,6 +38,8 @@ export const formatTime=durationLabel
 export const metric=(n:number)=>n<1024?n+' B':n<1048576?Math.round(n/1024)+' KB':n<1073741824?(n/1048576).toFixed(1)+' MB':(n/1073741824).toFixed(1)+' GB'
 export interface Prefs extends Directory {
   age:number
+  links:LinkMap
+  selected:LinkMap
   favorites:string[]
   history:Record<string,Progress>
   extras:Record<string,Episode[]>
@@ -41,18 +49,21 @@ export interface Prefs extends Directory {
   streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,streaming:'high'}
+  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},chosen:[],onlyChosen:false,streaming:'high'}
   try {
     const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
     // The obsolete download preference must not change playback defaults on upgrade.
     if(saved&&typeof saved==='object')delete saved.economy
     const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:'high'}
-    prefs.extras=reconcile([...channels,...prefs.added],programs,prefs.extras)
+    const roots=[...channels,...prefs.added]
+    prefs.links=validLinks(saved?.links,roots,peers,prefs.removed)
+    prefs.selected=saved?.selected&&typeof saved.selected==='object'&&!Array.isArray(saved.selected)?saved.selected:{}
+    prefs.extras=reconcile([...roots,...companionRecords.filter(c=>!roots.some(r=>r.id===c.id))],programs,prefs.extras)
     return prefs
   }catch{return defaults}
 }
 export function match(q:string,c:Channel){
-  const s=[c.name,c.alias,...c.topics.map(x=>topics[x]),c.desc,c.style,labels[c.site],c.site==='bili'?'B站':''].join(' ').toLowerCase()
+  const s=[c.name,c.alias,...c.topics.map(x=>topics[x]),c.desc,c.style,labels[c.source||c.site],sourceText(c),c.peer?'哔哩哔哩 B 站 抖音':''].join(' ').toLowerCase()
   return s.includes(q.trim().toLowerCase())
 }
 

@@ -13,7 +13,6 @@ interface Props {
   download:()=>void
   blocked:boolean
   resolve:(mode:PlayMode,quality:Quality,position:number,selected:boolean)=>Promise<PlayerRequest>
-  official?:(position:number)=>void
   progress:(id:string,pos:number,duration:number)=>void
   leave:(reason?:string)=>void
 }
@@ -27,8 +26,7 @@ function savedVolume(){
 }
 
 type MenuKind='source'|'quality'
-function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal,official}:{
-  official?:()=>void
+function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
   item:Session;offlineReady:boolean;resolution:string;disabled:boolean
   select:(mode:PlayMode,quality:Quality,expectedHeight?:number)=>void;reveal:()=>void
 }){
@@ -46,7 +44,6 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal,of
     void getChoices(item.id,media.variants,level,resolution).then(rows=>{if(active)setChoices(rows)})
     return ()=>{active=false}
   },[open,item.id,media,level,resolution])
-  const showOfficial=official&&choices&&choices.every(row=>row.height<1080)
   const source=media?'在线播放':'离线播放'
   const toggle=(key:MenuKind)=>{setOpen(old=>old===key?undefined:key);reveal()}
   useEffect(()=>{
@@ -109,10 +106,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal,of
           {row.label}<small>{row.detail}</small>{row.current&&<Check/>}
         </button>
       )}
-      {showOfficial&&<button data-key="douyin-official" role="menuitem" disabled={!online} onClick={official}>
-        抖音官方播放器<small>应用内打开</small>
-      </button>}
-      {choices&&<p>{showOfficial?'可用登录状态试播。下载仍按公开片源。':choices.length<2?'当前仅确认这一档画质。':'仅影响本次播放，下载自动选最高画质。'}</p>}
+      {choices&&<p>{media?.exclusive?'本集仅支持授权在线播放。':choices.length<2?'当前仅确认这一档画质。':'仅影响本次播放，下载自动选最高可下载画质。'}</p>}
     </div>}
   </div>
 }
@@ -127,7 +121,7 @@ function PlayerDownload({job,download,disabled}:{job?:Job;download:()=>void;disa
   </button>
 }
 
-export function Player({session,job,download,blocked,resolve,official,progress,leave}:Props){
+export function Player({session,job,download,blocked,resolve,progress,leave}:Props){
   const [s,setSession]=useState(session)
   const ref=useRef<HTMLVideoElement>(null)
   const root=useRef<HTMLDivElement>(null)
@@ -406,9 +400,8 @@ export function Player({session,job,download,blocked,resolve,official,progress,l
         <button aria-label="后退 10 秒" onClick={()=>seek(-10)}><RotateCcw/></button>
         <button aria-label="前进 10 秒" onClick={()=>seek(10)}><RotateCw/></button>
         <span className="play-time">{formatTime(time)} / {formatTime(end)}</span><div className="spacer"/>
-        <PlayerDownload job={job} download={download} disabled={switching||!s.media||!s.canOnline}/>
-        <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}
-          official={official?()=>official(ref.current?.currentTime||time):undefined}/>
+        {!s.media?.exclusive&&<PlayerDownload job={job} download={download} disabled={switching||!s.media||!s.canOnline}/>}
+        <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}/>
         <div className="volume">
           <button aria-label={sound.muted?'开启声音':'静音'} title={sound.muted?'开启声音 (M)':'静音 (M)'} onClick={mute}>{sound.muted?<VolumeX/>:<Volume2/>}</button>
           <input aria-label="音量" aria-valuetext={level+'%'} type="range" min={0} max={100} step={1} value={level} onChange={e=>adjust(+e.target.value)}/>

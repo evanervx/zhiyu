@@ -73,7 +73,8 @@ test('publication checks precede any playback or download request', async()=>{
   for (const k of ['pay','ugc_pay','arc_pay','ugc_pay_preview','movie']){
     await assert.rejects(resolveMedia(planet,false,bili({rights:{[k]:1}})),/会员/)
   }
-  for(const k of ['is_upower_exclusive','is_upower_play'])await assert.rejects(resolveMedia(planet,false,bili({[k]:true})),/会员/)
+  await assert.rejects(resolveMedia(planet,false,bili({is_upower_exclusive:true})),/充电专属/)
+  await assert.rejects(resolveMedia(planet,false,bili({is_upower_play:true})),/会员/)
   for(const k of ['is_preview','need_vip','drm_type'])await assert.rejects(resolveMedia(planet,true,bili({},{[k]:1})),/无法/)
   await assert.rejects(resolveMedia(planet,false,bili({owner:{mid:'999'}})),/作者/)
   await assert.rejects(resolveMedia(planet,false,bili({},{timelength:45000})),/部分内容/)

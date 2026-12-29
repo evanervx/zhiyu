@@ -11,7 +11,11 @@ import android.view.View
 import android.view.Window
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import org.json.JSONArray
+
+internal fun validStreamKey(key:String?)=key!=null&&
+    (key in setOf("high","medium","sd","low")||Regex("more(?:0|[1-9][0-9]{0,3})").matches(key))
 
 // One set of focusable actions for a remote or a touchscreen.
 internal class PlaybackMenu(private val host:Activity,private val select:(String,Int)->Unit){
@@ -51,7 +55,7 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         button.contentDescription=if(busy||checking)button.text else "切换播放方式与画质，"+mode+"播放 "+pixels
     }
     fun dismiss(){dialog?.dismiss();dialog=null}
-    fun show(online:Boolean,quality:String,pixels:String,canOnline:Boolean,canOffline:Boolean,choices:JSONArray){
+    fun show(online:Boolean,quality:String,pixels:String,canOnline:Boolean,canOffline:Boolean,choices:JSONArray,exclusive:Boolean=false){
         if(dialog?.isShowing==true||!button.isEnabled||host.isFinishing||host.isDestroyed)return
         val box=Dialog(host)
         dialog=box
@@ -91,16 +95,16 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         }else for(i in 0 until choices.length()){
             val row=choices.getJSONObject(i)
             val key=row.optString("key")
-            if(key in listOf("high","medium","low")){
+            if(validStreamKey(key)){
                 option(key,"在线   "+row.getString("label")+"    "+row.getString("detail"),row.optBoolean("current"),true,row.optInt("height"))
             }
         }
         list.addView(TextView(host).apply{
             textSize=12f;setTextColor(0xffc3ccda.toInt())
-            text="仅影响本次播放，下载自动选最高画质。"
+            text=if(exclusive)"本集仅支持授权在线播放。" else "仅影响本次播放，下载自动选最高可下载画质。"
             setPadding(dp(12),dp(8),dp(12),dp(4))
         })
-        box.setContentView(list)
+        box.setContentView(ScrollView(host).apply{addView(list)})
         box.setCanceledOnTouchOutside(true)
         box.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         box.setOnDismissListener{if(dialog===box)dialog=null}

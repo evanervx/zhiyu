@@ -9,7 +9,7 @@ import type {AccountState,Calls,PlatformFrame,ProfileCards} from '../src/types.t
 import {validThumb} from '../src/listing.ts'
 
 type WindowRequest={mode:'login'|'video'|'profile';top:number;video?:string;profile?:string;series?:string}
-type Wire={op:string;action?:string;position?:number;top?:number;advance?:boolean}
+type Wire={op:string;video?:string;profile?:string;linked?:boolean;action?:string;position?:number;top?:number;advance?:boolean}
 type Request={resolve:(value:unknown)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}
 type Popup={id:number;opened?:boolean;mode:WindowRequest['mode'];identity:string;profile?:string;series?:string}
 type Host={proc:ChildProcessWithoutNullStreams;requests:Map<number,Request>;ready:Promise<void>;idle?:NodeJS.Timeout}
@@ -101,7 +101,7 @@ async function send(cmd:Wire,id=++seq){
       h.requests.delete(id);reject(error())
       stop(h,true)
       h.proc.kill()
-    },cmd.op==='logout'?25000:10000)
+    },cmd.op==='logout'?25000:cmd.op==='levels'?15500:10000)
     h.requests.set(id,{resolve,reject,timer})
     const data=JSON.stringify({...cmd,seq:id})
     h.proc.stdin.write(data+'\n')
@@ -116,6 +116,12 @@ export function bindEdge(window:BrowserWindow){
 }
 export function canUseEdge(login:boolean){
   return enabled&&(login?app.isPackaged||existsSync(exe)||existsSync(profile()):connected)
+}
+export async function edgeLevels(p:Calls['douyinLevels'][0]){
+  if(!enabled||active||loggingOut||!existsSync(exe))return []
+  const generation=epoch
+  const result=await send({op:'levels',video:p.id,profile:p.profile,linked:p.linked})
+  return !loggingOut&&generation===epoch&&!active?result:[]
 }
 export function isEdge(){return !!active}
 export function closeEdge(){

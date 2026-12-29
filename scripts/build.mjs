@@ -8,7 +8,8 @@ const loadJSON=file=>JSON.parse(fs.readFileSync(file,'utf8'))
 const channels=loadJSON('src/channels.json')
 const artwork=loadJSON('src/artwork.json')
 const programs=loadJSON('src/programs.json')
-const posters=new Set([...Object.values(artwork).flatMap(i=>[i.image,i.avatar]),...Object.values(programs).flat().map(e=>e.image)].filter(s=>s?.startsWith('covers/')))
+const secondary=loadJSON('src/catalog-sources.json')
+const posters=new Set([...Object.values(secondary).flatMap(p=>p.rows.map(e=>e.image)),...Object.values(artwork).flatMap(i=>[i.image,i.avatar]),...Object.values(programs).flat().map(e=>e.image)].filter(s=>s?.startsWith('covers/')))
 if(channels.length!==new Set(channels.map(c=>artwork[c.id]?.image).filter(Boolean)).size)throw Error('栏目封面缺失或重复')
 const ui=path.join(fs.realpathSync('.'),'dist','ui')
 if(fs.realpathSync('dist/ui')!==ui)throw Error('构建目录不能指向其他位置')
@@ -47,7 +48,8 @@ fs.writeFileSync('dist/ui/NOTICE.txt',credits.join('\n\n------------------------
 const cfg={bundle:true,logLevel:'info',legalComments:'eof',minify:true,define:{'process.env.NODE_ENV':'"production"'}}
 await Promise.all([
   build({...cfg,entryPoints:['src/platform-page.js'],format:'iife',globalName:'ZhiyuSite',target:['chrome76'],outfile:'dist/ui/platform-page.js'}),
+  build({...cfg,entryPoints:['src/stream-page.js'],format:'iife',globalName:'ZhiyuStreams',target:['chrome76'],outfile:'dist/ui/stream-page.js'}),
   build({...cfg,entryPoints:['src/author-page.js'],format:'iife',globalName:'ZhiyuRead',target:['chrome76'],outfile:'dist/ui/author-reader.js'}),
   build({...cfg,entryPoints:['src/app.tsx'],target:['chrome76'],outfile:'dist/ui/app.js',jsx:'automatic',charset:'utf8'}),
-  build({...cfg,entryPoints:['desktop/main.ts','desktop/preload.ts','desktop/site-reader.js'],platform:'node',format:'cjs',external:['electron'],target:['node22'],outdir:'dist/desktop',outExtension:{'.js':'.cjs'}})
+  build({...cfg,entryPoints:['desktop/main.ts','desktop/preload.ts','desktop/site-reader.js','desktop/stream-reader.js'],platform:'node',format:'cjs',external:['electron'],target:['node22'],outdir:'dist/desktop',outExtension:{'.js':'.cjs'}})
 ])

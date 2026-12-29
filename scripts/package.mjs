@@ -17,7 +17,7 @@ const release=path.resolve(process.env.ZHIYU_RELEASE_ROOT||'release',pkg.version
 const target=path.join(release,name)
 const exe=path.join(target,'知屿.exe')
 const archive=path.join(target,'resources','app.asar')
-for(const file of ['dist/ui/index.html','dist/ui/app.js','dist/desktop/main.cjs','dist/desktop/preload.cjs','dist/desktop/site-reader.cjs','public/icon.png',path.join(build,'electron.exe')]){
+for(const file of ['dist/ui/index.html','dist/ui/app.js','dist/desktop/main.cjs','dist/desktop/preload.cjs','dist/desktop/site-reader.cjs','dist/desktop/stream-reader.cjs','dist/ui/stream-page.js','public/icon.png',path.join(build,'electron.exe')]){
   if(!fs.existsSync(file))throw Error('请先安装依赖并运行 npm run build。缺少 '+file)
 }
 fs.mkdirSync('.tools',{recursive:true})
@@ -60,7 +60,7 @@ try{
   }
   assert.deepEqual(fs.readdirSync(native).sort(),files.sort())
   await createPackage(stage,archive)
-  for(const f of ['dist/ui/app.js','dist/ui/app.css',pkg.main,'dist/desktop/preload.cjs','dist/desktop/site-reader.cjs'])assert.ok(extractFile(archive,path.normalize(f)).equals(fs.readFileSync(f)),f)
+  for(const f of ['dist/ui/app.js','dist/ui/app.css',pkg.main,'dist/desktop/preload.cjs','dist/desktop/site-reader.cjs','dist/desktop/stream-reader.cjs','dist/ui/stream-page.js'])assert.ok(extractFile(archive,path.normalize(f)).equals(fs.readFileSync(f)),f)
   fs.copyFileSync('使用说明.txt',path.join(release,'使用说明.txt'))
   fs.copyFileSync('使用说明.txt',path.join(target,'使用说明.txt'))
   for(const name of ['NOTICE.txt','apache-2.0.txt'])fs.copyFileSync(path.join('dist/ui',name),path.join(target,name))

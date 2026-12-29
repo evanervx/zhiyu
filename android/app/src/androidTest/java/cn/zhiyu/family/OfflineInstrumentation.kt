@@ -187,6 +187,27 @@ class OfflineInstrumentation:Instrumentation(){
                 Math.floor(row.lastElementChild.getBoundingClientRect().left-row.firstElementChild.getBoundingClientRect().right)))""")
             check((gap.toIntOrNull()?:0)>=6){"No cover spacing: $gap"}
             pass("episode cover and title gap "+gap+"px")
+            eval("document.querySelector('[data-key=nav-explore]').click()")
+            ready("[data-key=grid-qiuzhi]")
+            check(eval("document.querySelectorAll('[data-key=grid-qiuzhi] .card-origins [data-site]').length")=="2")
+            eval("document.querySelector('[data-key=grid-qiuzhi]').click()")
+            ready(".description .site-switch")
+            for(site in listOf("bili","douyin")){
+                eval("document.querySelector('[data-key=site-"+site+"]').click()")
+                ready("[data-key=site-"+site+"][aria-pressed=true]")
+                val id=eval("document.querySelector('.episodes .ep-main').dataset.key")
+                check(id.contains("episode-BV")== (site=="bili") && id.contains("episode-"))
+                check(eval("document.querySelector('.description .site-switch').getBoundingClientRect().right<=innerWidth+1")=="true")
+            }
+            pass("WebView channel badges and separate Bilibili and Douyin lists")
+            eval("document.querySelector('[data-key=nav-explore]').click()")
+            ready("[data-key=grid-historytalk]")
+            eval("document.querySelector('[data-key=grid-historytalk]').click()")
+            ready(".series [title=充电专属]")
+            eval("document.querySelector('.series [title=充电专属]').click()")
+            ready(".episodes .availability.power")
+            check(eval("document.querySelectorAll('.episodes .ep-tools [data-key^=get-]').length")=="0")
+            pass("Charge-only programme filter and no download action")
             eval("document.querySelector('[data-key=settings]').click()")
             ready(".account-setting")
             check(eval("Array.from(document.querySelectorAll('.connection')).every(c=>c.scrollWidth<=c.clientWidth+2)")=="true")
@@ -312,6 +333,24 @@ class OfflineInstrumentation:Instrumentation(){
         check(calls.size==3)
         check(runCatching{Network.douyinRange(id,url,73778){u,_,n->read(u,0,n)}}.exceptionOrNull() is Notice)
         pass("Douyin bounded initial and late MP4 ranges, rejects wrong offsets and unapproved selectors")
+        val cdn="https://fixture.douyinvod.com/exact.mp4"
+        fun row(u:String)=JSONObject().put("url",u).put("width",1920).put("height",1080)
+        val clip=JSONObject().put("kind","mp4").put("site","douyin").put("url",cdn).put("onlineOnly",true)
+        check(runCatching{Network.validate(id,clip)}.exceptionOrNull() is Notice)
+        val rows=JSONArray().put(row(cdn)).put(row("https://other.invalid/item")).put(row(cdn+"#extra"))
+        check(Network.rememberDouyinLevels(id,rows).length()==1)
+        Network.validate(id,clip)
+        check(runCatching{Network.validate(id,clip,true)}.exceptionOrNull() is Notice)
+        check(runCatching{Network.validate("7000000000000000002",clip)}.exceptionOrNull() is Notice)
+        checkNotNull(Network.douyinRange(id,cdn,0){u,at,n->
+            check(u==cdn)
+            val response=read(url,at,n)
+            response.newBuilder().request(Request.Builder().url(u).build()).build()
+        })
+        Network.clearDouyinLevels()
+        check(runCatching{Network.douyinRange(id,cdn,0,read)}.exceptionOrNull() is Notice)
+        check(runCatching{Network.validate(bvid,mp4().put("exclusive",true),true)}.exceptionOrNull() is Notice)
+        pass("Web tracks bound to one work, no download, invalidated on logout and charge-only transfer refused")
     }
     private fun checkEdgeTracks(){
         val cid="79425803"

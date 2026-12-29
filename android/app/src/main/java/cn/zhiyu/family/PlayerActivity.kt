@@ -68,7 +68,9 @@ class PlayerActivity:Activity() {
     private fun updateMenu(){
         val item=current?:return
         menu.refresh(item.media!=null,pixels,switching||action!=0,action==PlayerRequestCode.CHOICES)
-        download.update(prepared&&!switching&&action==0&&item.media!=null,action==PlayerRequestCode.DOWNLOAD)
+        val exclusive=item.media?.optBoolean("exclusive")==true
+        menu.download.visibility=if(exclusive)View.GONE else View.VISIBLE
+        download.update(prepared&&!switching&&action==0&&item.media!=null&&!exclusive,action==PlayerRequestCode.DOWNLOAD)
     }
     private fun chooseSource(){
         val item=current?:return
@@ -77,7 +79,7 @@ class PlayerActivity:Activity() {
         val media=item.media
         fun show(choices:JSONArray){
             if(started&&current===item)menu.show(media!=null,item.quality,pixels,
-                intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices)
+                intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices,media?.optBoolean("exclusive")==true)
         }
         val variants=media?.optJSONArray("variants")
         if(variants==null||variants.length()==0||media.optBoolean("fixedQuality")||pixels.isEmpty()){

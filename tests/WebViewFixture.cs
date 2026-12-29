@@ -40,6 +40,20 @@ namespace Zhiyu {
                     result=html+@"<title>离线作者的抖音</title><body>"+(linked?
                         @"作品 1 <div data-e2e='user-post-list'><a href='/video/1234567890123456789'><img alt='离线作者：已连接的测试作品'>已连接的测试作品</a></div>已经到底了":
                         "登录后查看更多作品")+"</body>";
+                }else if(scan!=null&&path.StartsWith("/video/")){
+                    status=200;
+                    result=html+"<body><script>fetch('/aweme/v1/web/aweme/detail/?aweme_id="+scan.video+"').then(r=>r.json())</script></body>";
+                }else if(scan!=null&&path=="/aweme/v1/web/aweme/detail/"){
+                    status=200;
+                    bool signed=await LoginState.Local(Core);
+                    var address="https://fixture.douyinvod.com/online";
+                    var rows=new object[]{
+                        new{bit_rate=4000,play_addr=new{width=signed?1920:1280,height=signed?1080:720,url_list=new[]{address}}},
+                        new{is_drm=1,play_addr=new{width=3840,height=2160,url_list=new[]{address+"/protected"}}},
+                        new{play_addr=new{width=1920,height=1080,url_list=new[]{"https://test.invalid/invalid"}}}
+                    };
+                    var detail=new{aweme_id=scan.video,author=new{sec_uid="MS4w"+new String('x',44)},video=new{bit_rate=rows}};
+                    result=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new{status_code=0,aweme_detail=detail});
                 }else if(path.StartsWith("/video/")){
                     status=200;
                     bool linked=await LoginState.Local(Core);
@@ -50,7 +64,7 @@ namespace Zhiyu {
                       "登录后继续观看")+"</body>";
                 }
                 ev.Response=Core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(result)),status,
-                    status==200?"OK":status==429?"Too Many Requests":"Forbidden","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+                    status==200?"OK":status==429?"Too Many Requests":"Forbidden","Content-Type: "+(path=="/aweme/v1/web/aweme/detail/"?"application/json":"text/html")+"; charset=utf-8\r\nCache-Control: no-store");
             }finally{def.Complete();}
         }
         async void SetFake(){

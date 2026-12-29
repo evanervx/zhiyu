@@ -45,5 +45,5 @@ export function allowPlatform(p:Pick<PlatformRequest,'site'|'video'|'page'>,raw:
 // Account traffic has a smaller allowlist than guest metadata. No user-defined
 // destinations, headers, query options, redirect targets or cookie IPC.
 export function biliAccountRequest(url:string){
-  return typeof url==='string'&&/^https:\/\/api\.bilibili\.com\/x\/(?:web-interface\/view\?bvid=BV[A-Za-z0-9]{10}|player\/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:(?:80|64|16)&fnval=1&platform=html5|80&fnval=16&platform=pc))$/.test(url)
+  return typeof url==='string'&&/^https:\/\/api\.bilibili\.com\/x\/(?:web-interface\/view\?bvid=BV[A-Za-z0-9]{10}|player\/playurl\?bvid=BV[A-Za-z0-9]{10}&cid=\d{1,18}&qn=(?:(?:80|64|32|16|6)&fnval=1&platform=html5|80&fnval=16&platform=pc))$/.test(url)
 }

@@ -6,6 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -65,7 +66,7 @@ internal object Network {
         }
         return edgePath.matchEntire(path)?.groupValues?.get(1)
     }
-    private fun JSONObject.clearMedia()=listOf("drm_type","is_drm","need_vip","need_pay","is_preview").none{
+    private fun JSONObject.clearMedia()=listOf("drm_type","is_drm","need_vip","need_pay","is_preview","is_upower_preview","is_trial","preview_only","is_pay").none{
         optBoolean(it)||optInt(it,0)!=0
     }
     internal fun rememberEdges(cid:String,text:String,generation:Long){
@@ -93,8 +94,15 @@ internal object Network {
                     val h=row.optInt("height")
                     val short=minOf(w,h)
                     val long=maxOf(w,h)
-                    if(id!=80||row.optInt("codecid")!=7||!codec.startsWith("avc1.",true)||
-                        !(short==1080&&long<=1920||long==1920&&short in 360..1079))continue
+                    if(short<64||row.optInt("codecid")!=7||!codec.startsWith("avc1.",true))continue
+                    val fits=when(id){
+                        80->short==1080&&long<=1920||long==1920&&short in 360..1079
+                        64->short==720&&long<=1280||long==1280&&short in 240..719
+                        32->short<=540&&long<=960
+                        16->short<=360&&long<=640
+                        else->false
+                    }
+                    if(!fits)continue
                 }else if(id !in setOf(30280,30232,30216)||codec!="mp4a.40.2")continue
                 found=true
                 consider(row.optString("baseUrl").ifBlank{row.optString("base_url")})
@@ -141,10 +149,64 @@ internal object Network {
             JSONObject().put("total",total).put("header",android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP))
         }
     }
+    private val workUrls=linkedMapOf<String,Pair<String,Long>>()
+    private val sharedUrls=linkedMapOf<String,Pair<String,Long>>()
+    fun clearDouyinLevels()=synchronized(workUrls){workUrls.clear();sharedUrls.clear()}
+    // Public direct MP4s may have a different quality from the web list.
+    // Bind range reads to the exact address supplied for this work.
+    private fun rememberShare(page:HttpUrl,text:String){
+        val id=page.encodedPath.split('/').getOrNull(3)?:return
+        if(!id.matches(Regex("[0-9]{16,22}"))||!text.contains(".douyinvod.com/"))return
+        val raw=text.substringAfter("window._ROUTER_DATA","").substringBefore("</script>").trim().removePrefix("=").trim().removeSuffix(";")
+        val data=JSONObject(raw).optJSONObject("loaderData")?:return
+        for(key in data.keys()){
+            val item=data.optJSONObject(key)?.optJSONObject("videoInfoRes")?.optJSONArray("item_list")?.optJSONObject(0)?:continue
+            if(item.optString("aweme_id")!=id)continue
+            val link=item.optJSONObject("video")?.optJSONObject("play_addr")?.optJSONArray("url_list")?.optString(0)?:return
+            val u=link.replaceFirst(Regex("^http:"),"https:").toHttpUrlOrNull()?:return
+            if(link.length>8192||!u.host.endsWith(".douyinvod.com")||u.fragment!=null)return
+            check(u,"douyin")
+            synchronized(workUrls){
+                if(sharedUrls.size>=40)sharedUrls.remove(sharedUrls.keys.first())
+                sharedUrls[id]=u.toString() to (android.os.SystemClock.elapsedRealtime()+120000L)
+            }
+            return
+        }
+    }
+    fun rememberDouyinLevels(id:String,rows:JSONArray):JSONArray{
+        val result=JSONArray()
+        if(!id.matches(Regex("[0-9]{16,22}")))return result
+        val until=android.os.SystemClock.elapsedRealtime()+120000L
+        for(i in 0 until minOf(rows.length(),24)){
+            val item=rows.optJSONObject(i)?:continue
+            val url=item.optString("url")
+            val w=item.optInt("width")
+            val h=item.optInt("height")
+            if(url.length !in 1..8192||w !in 64..8192||h !in 64..8192)continue
+            val u=url.toHttpUrlOrNull()?:continue
+            if(u.toString()!=url||!u.isHttps||!u.host.endsWith(".douyinvod.com")||u.port!=443||
+                u.username.isNotEmpty()||u.password.isNotEmpty()||u.fragment!=null)continue
+            synchronized(workUrls){
+                workUrls.remove(url)
+                workUrls[url]=id to until
+                if(workUrls.size>256)workUrls.remove(workUrls.keys.first())
+            }
+            result.put(JSONObject().put("url",url).put("width",w).put("height",h).put("bitrate",item.optInt("bitrate")))
+        }
+        return result
+    }
+    private fun canInspect(id:String,url:String)=synchronized(workUrls){
+        val grant=workUrls[url]
+        grant!=null&&grant.first==id&&grant.second>android.os.SystemClock.elapsedRealtime()
+    }
     fun validate(id:String,m:JSONObject,download:Boolean=false) {
         val site=m.getString("site")
         val expected=when {id.startsWith("BV")->"bili";id.startsWith("VIDE")->"cctv";else->"douyin"}
         requireUser(validId(id)&&site==expected,"节目来源异常")
+        val url=m.getString("url")
+        if(download)requireUser(!m.optBoolean("exclusive")&&!m.optBoolean("onlineOnly")&&
+            synchronized(workUrls){url !in workUrls},"此片源仅支持在线播放")
+        if(m.optBoolean("onlineOnly"))requireUser(canInspect(id,url),"画质链接已失效，请重新打开节目")
         if(m.getString("kind")=="dash"){
             val dash=m.getJSONObject("dash")
             val video=dash.getJSONObject("video").getLong("bytes")
@@ -187,7 +249,9 @@ internal object Network {
             val body=it.body?:throw Notice("平台暂无数据")
             val src=body.source()
             requireUser(!src.request(3_500_001),"节目资料过大")
-            return src.readUtf8()
+            val text=src.readUtf8()
+            if(u.host=="www.iesdouyin.com")runCatching{rememberShare(u,text)}
+            return text
         }
     }
     fun prepare(id:String,media:JSONObject):String{
@@ -234,12 +298,13 @@ internal object Network {
     }):JSONObject?{
         val a=url.toHttpUrl()
         check(a,"douyin")
+        val shared=synchronized(workUrls){sharedUrls[id]}
         requireUser(id.matches(Regex("[0-9]{16,22}")) && start in 0..0xffffffffL &&
-            a.host=="aweme.snssdk.com" && a.encodedPath=="/aweme/v1/playwm/" && a.fragment==null &&
+            (canInspect(id,url)||shared?.first==url&&shared.second>android.os.SystemClock.elapsedRealtime()||a.host=="aweme.snssdk.com" && a.encodedPath=="/aweme/v1/playwm/" && a.fragment==null &&
             a.queryParameterValues("line").size<=1 && a.queryParameterValues("ratio").size==1 &&
             a.queryParameter("ratio") in setOf("540p","720p","1080p") &&
             a.queryParameterValues("video_id").size==1 && !a.queryParameter("video_id").isNullOrEmpty() &&
-            a.queryParameterNames.all{it in setOf("video_id","ratio","line","logo_name")},"无效的抖音画质请求")
+            a.queryParameterNames.all{it in setOf("video_id","ratio","line","logo_name")}),"无效的抖音画质请求")
         val limit=if(start==0L)16384 else 2048
         val res=try{read(url,start,limit)}catch(e:UnsupportedSource){return null}
         return res.use{

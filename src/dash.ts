@@ -1,11 +1,16 @@
-import type {DashIndex,DashTrack,Media} from './types.ts'
+import type {DashIndex,DashTrack,Media,Quality} from './types.ts'
+import {restrictedStream} from './access.ts'
 import {mp4Dimensions} from './playback.ts'
 
-// Only the ordinary, non-premium QN 80 is requested. The menu/accept_quality can include
-// unavailable tiers. A usable rendition needs two complete, clear MP4 tracks.
+// A label in accept_quality is only a hint. Require real, clear video and
+// audio, the advertised frame, and a complete pair of MP4 indexes.
+export const dashTiers={high:80,medium:64,sd:32,low:16} as const
+export function dashKey(value:Quality):value is keyof typeof dashTiers{
+  return Object.prototype.hasOwnProperty.call(dashTiers,value)
+}
 export type Header={header:string; total:number}
 export type ReadHeader=(id:string,url:string,end:number)=>Promise<Header>
-export type HighSource=(id:string,cid:string,duration:number)=>Promise<Media|undefined>
+export type HighSource=(id:string,cid:string,duration:number,menu?:boolean,exclusive?:boolean,key?:Quality)=>Promise<Media|undefined>
 type Data=Record<string,any>
 export const maxIndex=256*1024
 // Some responses contain only alternate HTTPS ports for one track. These
@@ -70,6 +75,10 @@ export function validIndex(d:DashIndex|undefined,total:number|undefined):d is Da
 // Media3 reads the MP4 indexes itself. Avoid sending thousands of fragment
 // lengths and timestamps through the Android bridge and activity Intent.
 export function androidMedia(media:Media){
+  if(media.site==='douyin'&&media.variants?.some(v=>v.web)){
+    const variants=media.variants.map(v=>v.web?{key:v.key,height:v.height,web:true}:v)
+    return {...media,variants}
+  }
   if(media.kind!=='dash')return media
   if(!validIndex(media.dash,media.size))throw Error('音视频索引无效')
   const {video,audio}=media.dash
@@ -84,7 +93,7 @@ export function cleanIndex(d:DashIndex){
 
 // sidx v0/v1, big endian. Offsets are relative to the end of the box.
 // Reject nested indexes, protected tracks, truncation and partial episodes.
-export function parseIndex({header,total}:Header,start:number,end:number,video:boolean,expected:number,frame?:{width:number;height:number}){
+export function parseIndex({header,total}:Header,start:number,end:number,video:boolean,expected:number,frame?:{width:number;height:number},qn=80){
   if(!Number.isSafeInteger(start)||start<32||end>=maxIndex||end<start+31||
     typeof header!=='string'||header.length>Math.ceil(maxIndex/3)*4)return
   const raw=atob(header)
@@ -98,7 +107,7 @@ export function parseIndex({header,total}:Header,start:number,end:number,video:b
   if(video){
     // Cinemascope and portrait works may have 1920 pixels on the long side
     // but fewer than 1080 on the short side. Verify both axes before labeling.
-    if(!dimensions||!highFrame(dimensions.width,dimensions.height))return
+    if(!dimensions||!frameFor(dimensions.width,dimensions.height,qn))return
     if(frame){
       // A non-square pixel ratio can round the displayed edge by one pixel.
       // Trust that exception only when the avc1 sample itself matches the API.
@@ -129,29 +138,34 @@ export function parseIndex({header,total}:Header,start:number,end:number,video:b
   if(dimensions)track.displayEdge=Math.min(dimensions.width,dimensions.height)
   return track
 }
-function highFrame(width:number,height:number){
+function frameFor(width:number,height:number,qn:number){
   const short=Math.min(width,height),long=Math.max(width,height)
-  return Number.isInteger(width)&&Number.isInteger(height)&&
-    (short===1080&&long<=1920||long===1920&&short>=360&&short<1080)
+  if(!Number.isInteger(width)||!Number.isInteger(height)||short<64)return false
+  if(qn===80)return short===1080&&long<=1920||long===1920&&short>=360&&short<1080
+  if(qn===64)return short===720&&long<=1280||long===1280&&short>=240&&short<720
+  // SD includes both 4:3 and wide encodes. The reported frame must still
+  // match the sample in the MP4. Labels use the measured short edge.
+  if(qn===32)return short<=540&&long<=960
+  return qn===16&&short<=360&&long<=640
 }
 function clear(row:Data){
-  return !row.drm_type&&!row.is_drm&&!row.need_vip&&!row.need_pay&&!row.is_preview
+  return !restrictedStream(row)
 }
-function standardVideo(r:Data){
-  return Number(r?.id)===80&&Number(r.codecid)===7&&/^avc1\./i.test(r.codecs)&&
-    clear(r)&&highFrame(Number(r.width),Number(r.height))
+function standardVideo(r:Data,qn:number){
+  return Number(r?.id)===qn&&Number(r.codecid)===7&&/^avc1\./i.test(r.codecs)&&
+    clear(r)&&frameFor(Number(r.width),Number(r.height),qn)
 }
 function standardAudio(r:Data){
   return [30280,30232,30216].includes(Number(r?.id))&&r.codecs==='mp4a.40.2'&&clear(r)
 }
-export function dashRows(play:Data){
+export function dashRows(play:Data,qn=80){
   const d=play?.dash
   if(!d||!clear(d)||!clear(play)||!Array.isArray(d.video)||!Array.isArray(d.audio))return
-  const video=d.video.filter(standardVideo)
+  const video=d.video.filter((row:Data)=>standardVideo(row,qn))
   const audio=d.audio.filter(standardAudio).sort((a:Data,b:Data)=>Number(b.id)-Number(a.id))
   if(video.length&&audio.length)return {video,audio}
 }
-async function inspect(id:string,rows:Data[],video:boolean,duration:number,read:ReadHeader){
+async function inspect(id:string,rows:Data[],video:boolean,duration:number,read:ReadHeader,qn:number){
   const tried=new Set<string>()
   for(const row of rows){
     const ranges=indexBounds(row)
@@ -164,7 +178,7 @@ async function inspect(id:string,rows:Data[],video:boolean,duration:number,read:
       tried.add(url)
       try{
         const probe=await read(id,url,end)
-        const index=parseIndex(probe,start,end,video,duration,frame)
+        const index=parseIndex(probe,start,end,video,duration,frame,qn)
         if(index)return {index,url,frame}
         // A complete but invalid index cannot be repaired by the same file's replicas.
         break
@@ -174,15 +188,17 @@ async function inspect(id:string,rows:Data[],video:boolean,duration:number,read:
     }
   }
 }
-export async function selectDash(id:string,play:Data,duration:number,read:ReadHeader):Promise<Media|undefined>{
-  const rows=dashRows(play)
+export async function selectDash(id:string,play:Data,duration:number,read:ReadHeader,key:Quality='high'):Promise<Media|undefined>{
+  if(!dashKey(key))return
+  const qn=dashTiers[key]
+  const rows=dashRows(play,qn)
   if(!rows||!Number.isFinite(duration)||duration<=0||!(Number(play.timelength)+3000>=duration*1000)||
     !(Math.abs(Number(play.dash.duration)-duration)<=3))return
-  const [v,a]=await Promise.all([inspect(id,rows.video,true,duration,read),inspect(id,rows.audio,false,duration,read)])
+  const [v,a]=await Promise.all([inspect(id,rows.video,true,duration,read,qn),inspect(id,rows.audio,false,duration,read,qn)])
   if(!v?.frame||!a||v.url===a.url)return
   const dash={video:v.index,audio:a.index},size=v.index.bytes+a.index.bytes
   if(!validIndex(dash,size))return
-  return {kind:'dash',site:'bili',url:v.url,audioUrl:a.url,dash,size,served:'high',
+  return {kind:'dash',site:'bili',url:v.url,audioUrl:a.url,dash,size,served:key,
     shortEdge:Math.min(v.frame.width,v.frame.height),portrait:v.frame.height>v.frame.width,
     displayEdge:v.index.displayEdge}
 }

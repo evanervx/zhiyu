@@ -1,3 +1,4 @@
+import {accessIndex,biliRemoved,isExclusive,unavailable,type Availability} from './access'
 import baseline from './video-info.json'
 import {biliItem,dyItem,ownerMatches,parseJson,shareItem} from './media'
 import {postID} from './uploads'
@@ -13,6 +14,26 @@ const recent=new Map<string,VideoStats>()
 const subscribers=new Set<()=>void>()
 const valid=/^(BV[\da-zA-Z]{10}|[0-9]{16,22}|VIDE[a-zA-Z0-9]{10,60})$/
 const max=3500
+const accessKey='zhiyu-post-state-1'
+const access=(()=>{try{return accessIndex(JSON.parse(localStorage.getItem(accessKey)||'[]'))}catch{return accessIndex([])}})()
+let revision=0
+export const accessRevision=()=>revision
+export function statusFor(e:Episode):Availability{
+  return access.get(postID(e.id))||(e.exclusive?'power':'available')
+}
+function rememberAccess(e:Episode,state:Availability){
+  if(statusFor(e)===state)return
+  revision++
+  const id=postID(e.id)
+  if(state==='available'&&!e.exclusive)access.delete(id)
+  else access.set(id,state)
+  try{localStorage.setItem(accessKey,JSON.stringify([...access]))}catch{/* keep this session's label */}
+  subscribers.forEach(fn=>fn())
+}
+// Missing rows on a partial page do not establish that anything was deleted.
+export function listedAccess(rows:Episode[]){
+  for(const row of rows)if(row.exclusive&&access.get(postID(row.id))!=='gone')rememberAccess({...row,exclusive:false},'power')
+}
 try{
   const stored=JSON.parse(localStorage.getItem(name)||'[]')
   if(Array.isArray(stored))for(const pair of stored.slice(-max)){
@@ -70,12 +91,13 @@ export async function refreshStats(s:Selection,valid:()=>boolean=()=>true){
   const {channel:c,episode:e}=s
   if(!navigator.onLine)throw Error('离线时显示上次保存的资料')
   let data:VideoStats
+  const get=trackVideo(s,read,false)
   if(e.link&&(c.source||c.site)==='cctv'&&e.link.endsWith('/'+e.id+'.shtml')&&dayOf(e.link)){
-    const html=await read('https://tv.cctv.com/'+e.link)
+    const html=await get('https://tv.cctv.com/'+e.link)
     data=cctvStats(e.link,html)
   }else if(c.owner||c.profile){
     const id=postID(e.id)
-    data=statsFrom(s,c.owner?await biliItem(id,read):await dyItem(id,read))
+    data=statsFrom(s,c.owner?await biliItem(id,get):await dyItem(id,get))
   }else throw Error('暂不支持更新此来源')
   if(!Object.keys(data).length)throw Error('平台暂未提供节目数据')
   if(valid())updateStats([{id:e.id,title:e.title,...data}])
@@ -83,20 +105,35 @@ export async function refreshStats(s:Selection,valid:()=>boolean=()=>true){
 
 // Reuse the metadata already requested when opening or saving the episode.
 // Do not send a background request for every card rendered on screen.
-export function trackVideo(s:Selection,reader:ReadPage):ReadPage{
+export function trackVideo(s:Selection,reader:ReadPage,observeStats=true):ReadPage{
   return async url=>{
     const text=await reader(url)
     const e=s.episode
+    let data:VideoStats|undefined
     try{
-      let data:VideoStats|undefined
-      if(s.channel.owner&&url.startsWith('https://api.bilibili.com/x/web-interface/view?')){
+      if(s.channel.owner&&url==='https://api.bilibili.com/x/web-interface/view?bvid='+postID(e.id)){
         const j=parseJson(text)
-        if(j.code===0&&j.data)data=statsFrom(s,j.data)
-      }else if(s.channel.profile&&url.startsWith('https://www.iesdouyin.com/share/video/')){
-        data=statsFrom(s,shareItem(text,e.id))
+        if(biliRemoved(j,postID(e.id)))rememberAccess(e,'gone')
+        else if(j.code===0&&j.data?.rights&&j.data.cid){
+          data=statsFrom(s,j.data)
+          // Keep an explicit catalogue lock when a stats response omits it,
+          // consistent with the playback and download permission checks.
+          rememberAccess(e,e.exclusive||isExclusive(j.data)?'power':'available')
+        }
+      }else if(s.channel.profile&&url==='https://www.iesdouyin.com/share/video/'+e.id+'/'){
+        const item=shareItem(text,e.id)
+        data=statsFrom(s,item)
+        if(item.video?.play_addr?.url_list?.length)rememberAccess(e,'available')
       }else if(e.link&&url==='https://tv.cctv.com/'+e.link)data=cctvStats(e.link,text)
-      if(data)updateStats([{id:e.id,title:e.title,...data}])
-    }catch{/* The actual resolver handles unavailable or mismatched media. */}
+      else if(e.link&&url.startsWith('https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do?pid=')){
+        const d=parseJson(text)
+        if(d.is_deleted===true)rememberAccess(e,'gone')
+        else if(d.ack==='yes'&&String(d.play)==='1'&&d.hls_url)rememberAccess(e,'available')
+      }
+      if(data&&observeStats)updateStats([{id:e.id,title:e.title,...data}])
+    }catch(err){
+      if(err instanceof Error&&err.message===unavailable)rememberAccess(e,'gone')
+    }
     return text
   }
 }

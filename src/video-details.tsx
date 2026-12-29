@@ -4,12 +4,20 @@ import type {Episode,Selection} from './types'
 import {dateLabel,dayOf,numberLabel} from './statistics'
 import {errorMessage} from './bridge'
 import {focusKey} from './focus'
-import {snapshot,statsFor,subscribeStats,refreshStats} from './video-data'
+import {snapshot,statsFor,subscribeStats,refreshStats,statusFor} from './video-data'
 import {labels} from './catalog'
 
 function useStats(ep:Episode){
   useSyncExternalStore(subscribeStats,()=>snapshot(ep))
   return statsFor(ep)
+}
+export function useAvailability(ep?:Episode){
+  return useSyncExternalStore(subscribeStats,()=>ep?statusFor(ep):'available')
+}
+export function AvailabilityLabel({ep,local}:{ep:Episode;local?:boolean}){
+  const state=useAvailability(ep)
+  if(local||state==='available')return null
+  return <span className={'availability '+state}>{state==='power'?'充电专属':'已下架'}</span>
 }
 const aggregate=(ep:Episode)=>!!(ep.owner&&(ep.number||ep.id.includes('_p')))
 export function VideoLine({ep}:{ep:Episode}){
@@ -38,6 +46,7 @@ export function PageStats({rows,fill}:{rows:Episode[];fill:(entries:Episode[])=>
 export function VideoDetails({item,close,platform}:{item:Selection;close:()=>void;platform?:()=>void}){
   const {channel:c,episode:e}=item
   const data=useStats(e)
+  const state=useAvailability(e)
   const [hint,setHint]=useState('')
   const [pending,set]=useState(false)
   const date=dateLabel(data.date,!e.link||data.date!==dayOf(e.link))
@@ -67,6 +76,8 @@ export function VideoDetails({item,close,platform}:{item:Selection;close:()=>voi
       <div className="totals">{totals.map(([Icon,label,value])=><div key={label}><small><Icon/>{label}</small>
         <strong>{value==null?site==='cctv'||site==='douyin'&&label==='播放'?'未提供':'暂无数据':value.toLocaleString('zh-CN')}</strong></div>)}</div>
       <div className="info-notes">
+        {state==='power'&&<span>充电专属 · 播放时核对当前 B 站账号对本集的观看权限，暂不支持下载。</span>}
+        {state==='gone'&&<span>平台已下架此作品。已下载的文件仍可离线观看。</span>}
         {whole&&<span>多分集共用整条投稿的发布时间与统计数据。</span>}
         {site==='douyin'&&data.views==null&&<span>抖音当前未提供有效播放量，点赞单独统计。</span>}
         {site==='cctv'&&<span>日期取自央视节目页，当前未提供播放与互动数据。</span>}

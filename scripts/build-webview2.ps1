@@ -50,7 +50,7 @@ if([Convert]::ToBase64String([IO.File]::ReadAllBytes($icon)) -cne [Convert]::ToB
 function Build-ZhiyuWebviewWindow([string]$appName,[string[]]$flags) {
     $exe=Join-Path $dest "$appName.exe"
     if((Test-Path -LiteralPath $exe) -and ((Get-Item -LiteralPath $exe).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'invalid target'}
-    & $csc /nologo /utf8output /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$icon" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/r:$dest\Microsoft.Web.WebView2.Core.dll" "/r:$dest\Microsoft.Web.WebView2.WinForms.dll" "/resource:$branch\dist\ui\author-reader.js,author-reader.js" "/resource:$branch\dist\ui\platform-page.js,platform-page.js" "desktop\webview\DouyinWindow.cs" "desktop\webview\LoginState.cs" @flags
+    & $csc /nologo /utf8output /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$icon" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/r:$dest\Microsoft.Web.WebView2.Core.dll" "/r:$dest\Microsoft.Web.WebView2.WinForms.dll" "/resource:$branch\dist\ui\author-reader.js,author-reader.js" "/resource:$branch\dist\ui\platform-page.js,platform-page.js" "desktop\webview\DouyinWindow.cs" "desktop\webview\LoginState.cs" "desktop\webview\PlaybackLevels.cs" @flags
     if($LASTEXITCODE -ne 0){throw 'compilation failed'}
     Get-FileHash -LiteralPath $exe
 }

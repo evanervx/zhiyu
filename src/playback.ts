@@ -1,9 +1,13 @@
-import type {Quality,Variant,Choice,DouyinRange} from './types.ts'
+import type {Preset,Quality,Variant,Choice,DouyinRange} from './types.ts'
 
 export const levels = ['high','medium','low'] as const
-export const levelName:Record<Quality,string> = {high:'超清',medium:'高清',low:'标清'}
-export function isQuality(value:unknown):value is Quality{
+export const levelName:Record<Preset,string> = {high:'超清',medium:'高清',low:'标清'}
+export function isQuality(value:unknown):value is Preset{
   return levels.some(q=>q===value)
+}
+
+export function streamKey(value:unknown):value is Quality{
+  return isQuality(value)||value==='sd'||typeof value==='string'&&/^more(?:0|[1-9]\d{0,3})$/.test(value)
 }
 
 // Follow MP4 box boundaries, including an audio track before the video track.
@@ -105,7 +109,7 @@ export function decodedSize(pixels:string){
 // Keep the current stream when several requests produce the same picture size.
 export async function qualityChoices(variants:Variant[],served:Quality,pixels:string,inspect:(v:Variant)=>Promise<number|undefined>,recheckHigh=false):Promise<Choice[]>{
   const actual=decodedSize(pixels)?.short||0
-  const results=await Promise.all(variants.slice(0,3).map(async v=>{
+  const results=await Promise.all(variants.map(async v=>{
     const current=v.key===served
     if(recheckHigh&&current&&v.key==='high'&&actual>0&&actual<1080&&v.probe){
       const retry=await inspect(v).catch(()=>undefined)
@@ -124,9 +128,7 @@ export async function qualityChoices(variants:Variant[],served:Quality,pixels:st
     const label=height>=2160?'超高清':height>=1080?'超清':height>=720?'高清':height?'标清':'在线'
     if(current||!choices.has(detail))choices.set(detail,{key,height,label,detail,current})
   }
-  const rows=[...choices.values()]
-  if(rows.length>3)rows.splice(rows[3].current?2:3,1)
-  return rows
+  return [...choices.values()]
 }
 
 // A seek can leave a gap between two ranges. Never paint the intervening bytes as buffered.
