@@ -150,6 +150,21 @@ class OfflineInstrumentation:Instrumentation(){
                 SystemClock.sleep(450)
             }
             ready(".home-first .card")
+            if(android.os.Build.VERSION.SDK_INT>=35&&!ctx.isTv()){
+                lateinit var actual:List<Int>
+                lateinit var expected:List<Int>
+                runOnMainSync{
+                    val decor=activity.window.decorView
+                    val bars=decor.rootWindowInsets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
+                    val xy=IntArray(2)
+                    browser.getLocationInWindow(xy)
+                    actual=listOf(xy[0],xy[1],decor.width-xy[0]-browser.width,decor.height-xy[1]-browser.height)
+                    expected=listOf(bars.left,bars.top,bars.right,bars.bottom)
+                }
+                check(actual==expected){"WebView and safe insets differ: $actual vs $expected"}
+                pass("WebView inside Android system bars $actual")
+            }
             val metrics=JSONArray(eval("""(()=>{
                 const box=s=>document.querySelector(s).getBoundingClientRect()
                 const a=box('.home-first .card'),b=box('.home-first .card:nth-child(2)')

@@ -94,14 +94,20 @@ class MainActivity:Activity(){
             }
         }
         web.addJavascriptInterface(Port(),"ZhiyuAndroid")
-        if(Build.VERSION.SDK_INT>=35 && !isTv()){
-            web.setOnApplyWindowInsetsListener { v,insets->
-                val b=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(b.left,b.top,b.right,b.bottom);insets
-            }
-        }
         web.isFocusable=true;web.isFocusableInTouchMode=true
         setContentView(web)
+        if(Build.VERSION.SDK_INT>=35 && !isTv()){
+            // WebView padding does not resize its CSS viewport. Inset the shared
+            // content container so the catalogue and login overlay stay aligned.
+            val content=findViewById<View>(android.R.id.content)
+            content.setBackgroundColor(Color.rgb(10,16,24))
+            content.setOnApplyWindowInsetsListener { v,insets->
+                val b=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(b.left,b.top,b.right,b.bottom)
+                WindowInsets.CONSUMED
+            }
+            content.requestApplyInsets()
+        }
         web.loadUrl(home)
         web.requestFocus()
     }
