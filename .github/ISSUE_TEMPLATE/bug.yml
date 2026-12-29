@@ -1,0 +1,49 @@
+name: "使用问题"
+description: "安装、启动、播放、下载或投屏时遇到问题"
+title: "[使用问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。电视启动问题可以先查看[错误编号说明](https://github.com/evanervx/zhiyu/blob/main/docs/guide.md#电视卡在启动页)。
+        **这里的内容会公开显示。** 请遮住手机号、账号、二维码、序列号和网络地址。请勿粘贴验证码、Cookie、登录凭据或带签名的媒体地址。
+  - type: dropdown
+    id: device
+    attributes:
+      label: "在哪台设备遇到问题？"
+      options:
+        - "安卓手机"
+        - "安卓平板或触屏学习机"
+        - "安卓电视或盒子"
+        - "Windows 电脑"
+        - "其他"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: "设备型号、系统版本、知屿版本"
+      description: "若启动页显示 WebView 版本和 W01 至 W06 之类的编号，也请一起填写。查不到的部分可以写未知。"
+      placeholder: "例如某品牌电视，安卓 9，知屿电视版 0.3.15，WebView 66"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "怎样能重现？"
+      description: "从哪个页面开始，依次点了什么，最后看到什么？播放问题可补充平台、栏目和节目名。投屏问题请注明接收设备和方式。"
+      placeholder: |
+        1. 打开……
+        2. 选择……
+        3. 屏幕显示……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "你希望看到什么结果？"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "补充信息或已遮挡隐私的截图"
+      description: "可补充发生频率、已尝试的办法和画面中的提示文字。避免包含儿童面部或其他私人内容。"

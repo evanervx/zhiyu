@@ -1,0 +1,40 @@
+name: "栏目反馈"
+description: "推荐栏目、纠正资料、反馈收录或提出移除请求"
+title: "[栏目] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        可先查看[完整栏目表](https://github.com/evanervx/zhiyu/blob/main/docs/channels.md)和[收录说明](https://github.com/evanervx/zhiyu/blob/main/docs/guide.md#为什么首页数字比选集多)。
+        反馈将公开。只提供普通公开页面，请勿上传证件、合同、私人联系方式、网盘提取码、登录信息或临时播放链接。
+  - type: dropdown
+    id: category
+    attributes:
+      label: "想反馈什么？"
+      options:
+        - "推荐新栏目"
+        - "平台关联或作者匹配有误"
+        - "节目缺失或更新不完整"
+        - "标题、封面、年龄建议或主题有误"
+        - "归属更正或移除请求"
+        - "其他"
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: "栏目或节目名称"
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: "公开的作者主页、节目页或 BV 号"
+      description: "请去掉链接中的追踪参数。没有公开页面时可以留空。"
+  - type: textarea
+    id: details
+    attributes:
+      label: "希望补充或修改的内容"
+      description: "推荐时可写适合的年龄和理由。反馈数量有差异时，请写明平台、知屿版本、已收录数量和缺少的节目示例。"
+    validations:
+      required: true

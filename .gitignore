@@ -31,5 +31,8 @@ Thumbs.db
 /宣传片/
 /宣传片-新配乐/
 
+# Private reference recordings
+/*.[mM][oO][vV]
+
 # Local snapshots
 *.bundle
