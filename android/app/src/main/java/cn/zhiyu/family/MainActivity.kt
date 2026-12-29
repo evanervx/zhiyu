@@ -144,7 +144,7 @@ class MainActivity:Activity(){
             val args=JSONObject().put("request",++sourceNumber).put("id",video).put("quality",quality)
             downloadRequest=if(resultCode==PlayerRequestCode.DOWNLOAD)sourceNumber else 0
             when(resultCode){
-                PlayerRequestCode.SOURCE -> event("source",args.put("mode","online"))
+                PlayerRequestCode.SOURCE -> event("source",args.put("mode","online").put("selected",data.getBoolean("selected")))
                 PlayerRequestCode.CHOICES -> event("choices",args.put("pixels",data.getString("pixels"))
                     .put("variants",org.json.JSONArray(data.getString("variants")?:"[]")))
                 PlayerRequestCode.DOWNLOAD -> event("playerDownload",args)
@@ -249,6 +249,7 @@ class MainActivity:Activity(){
                         "choose" -> {runOnUiThread{picker(id)};return@execute}
                         "biliHeader" -> Network.biliHeader(p.getString("id"),p.getString("url"),p.getInt("end"))
                         "sample" -> Network.sample(p.getString("id"),p.getString("url"))
+                        "douyinRange" -> Network.douyinRange(p.getString("id"),p.getString("url"),p.getLong("start"))
                         "prepare" -> Network.prepare(p.getString("id"),p.getJSONObject("media"))
                         "play" -> {play(id,p);return@execute}
                         "switchSource" -> {deliverSource(p);null}

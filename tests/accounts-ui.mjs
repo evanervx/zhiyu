@@ -232,6 +232,25 @@ async function controls(browser){
     assert.equal((await page.evaluate(inspect,p)).quality,'locked')
     assert.equal(await page.evaluate(()=>window.chosen),'')
     assert.equal((await page.evaluate(inspect,{...p,page:3})).state,'unavailable')
+    const dyVideo={site:'douyin',video:'7000000000000000001',action:'best'}
+    await simulated('https://www.douyin.com/video/'+dyVideo.video,`
+      <div class="xgplayer"><video></video><div class="xgplayer-controls">
+        <button>720P 高清</button><ul>
+        <li class="vip" onclick="window.chosen='vip'">4K</li>
+        <li onclick="window.chosen='locked'">1440P 会员</li>
+        <li id="open" onclick="window.chosen='hd'"></li></ul></div>
+      </div><li onclick="window.chosen='outside'">2160P</li>`)
+    await page.evaluate(()=>Object.defineProperties(document.querySelector('video'),{
+      videoWidth:{value:720},videoHeight:{value:1280},duration:{value:160}})&&null)
+    for(const label of ['1080P 超清','超清 1080P','1080p','原画 1080P','1080P 超高清']){
+      await page.evaluate(label=>{window.chosen='';document.querySelector('#open').innerText=label},label)
+      assert.equal((await page.evaluate(inspect,dyVideo)).quality,'requested')
+      assert.equal(await page.evaluate(()=>window.chosen),'hd')
+    }
+    await page.evaluate(()=>{window.chosen='';document.querySelector('#open').innerText='1080P 超清 会员'})
+    assert.equal((await page.evaluate(inspect,dyVideo)).quality,'locked')
+    assert.equal(await page.evaluate(()=>window.chosen),'')
+    console.log('PASS Douyin quality menu labels before/after resolution and locked tiers')
     await simulated('https://www.douyin.com/jingxuan','<div style="width:55px;height:32px" onmouseover="window.hovered=true" onclick="window.opened=true"><span>登录</span></div>')
     assert.equal((await page.evaluate(inspect,{site:'douyin',action:'login'})).state,'login')
     assert.equal(await page.evaluate(()=>window.opened&&!window.hovered),true)

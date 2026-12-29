@@ -1,6 +1,7 @@
 import {_electron as electron} from 'playwright-core'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
 import path from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import programs from '../src/programs.json' with {type:'json'}
@@ -48,7 +49,7 @@ async function open(offline){
         const hd=url.searchParams.get('qn')!=='16'
         body=globalThis.rejectQuality?Buffer.from('{"code":-1}'):data({accept_quality:[64,16],quality:hd?64:16,format:'mp4',timelength:17000,durl:[{url:'https://test.bilivideo.com/sample.mp4'+(hd?'?hd':''),size:binary.length}]})
       }else if(path.startsWith('/share/video/')){
-        const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{width:1920,height:1080,play_addr:{url_list:['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=fixture&ratio=720p&line=0']}}}
+        const item={aweme_id:src.qiuzhi.id,author:{nickname:src.qiuzhi.author,sec_uid:src.qiuzhi.profile},allow_download:true,video:{width:globalThis.qaHigh?1280:1920,height:globalThis.qaHigh?720:1080,play_addr:{url_list:['https://aweme.snssdk.com/aweme/v1/playwm/?video_id=fixture&ratio=720p&line=0']}}}
         body=Buffer.from('<script>window._ROUTER_DATA='+JSON.stringify({loaderData:{share:{videoInfoRes:{item_list:[item]}}}})+';</script>')
       }else if(path.endsWith('.shtml'))body=Buffer.from('var guid="'+'a'.repeat(32)+'";')
       else if(path.endsWith('getHttpVideoInfo.do')){
@@ -57,6 +58,10 @@ async function open(offline){
       else if(/\/dash-[va]\.m4s$/.test(path)){
         if(Object.keys(options.headers).some(k=>k.toLowerCase()==='cookie'))throw Error('Unexpected session on media host')
         body=fs.readFileSync(dir+path.slice(path.lastIndexOf('/')))
+      }
+      else if(path==='/aweme/v1/playwm/'&&globalThis.qaHigh){
+        const ratio=url.searchParams.get('ratio')
+        body=ratio==='540p'?binary:ratio==='1080p'&&!globalThis.qaOnly720?globalThis.qaHigh:globalThis.qaMedium
       }
       else if(path==='/sample.mp4'||path==='/aweme/v1/playwm/')body=binary
       else throw Error('Unknown test path')
@@ -102,6 +107,126 @@ async function wait(id,ready){
   throw Error(id+' '+JSON.stringify(await state(id))+' '+await page.locator('[role=status]').allInnerTexts())
 }
 async function close(){await app?.close();app=undefined}
+async function douyinPlayback(){
+  const id=src.qiuzhi.id
+  const high=path.join(profile,'dy-high.mp4'),medium=path.join(profile,'dy-medium.mp4')
+  const run=args=>execFileSync(process.env.FFMPEG||'ffmpeg',['-nostdin','-v','error','-n',...args],{windowsHide:true})
+  // Leave moov at the end, on purpose. Both files must need a second Range.
+  run(['-i',path.join(dir,'dash-v.m4s'),'-i',path.join(dir,'dash-a.m4s'),'-c','copy','-shortest',high])
+  run(['-i',path.join(dir,'sample.mp4'),'-vf','scale=1280:720','-threads','2','-c:v','libx264','-crf','30','-preset','veryfast','-c:a','copy',medium])
+  for(const f of [high,medium])assert.ok(fs.readFileSync(f).indexOf('moov')>16384)
+  await app.evaluate(({session},paths)=>{
+    const fs=process.getBuiltinModule('fs')
+    globalThis.qaHigh=fs.readFileSync(paths.high)
+    globalThis.qaMedium=fs.readFileSync(paths.medium)
+    globalThis.attempts=[]
+    // Local marker only, same UI as a connected account.
+    return session.fromPartition('persist:zhiyu-douyin').cookies.set({
+      url:'https://www.douyin.com/',name:'sessionid_ss',value:'test-only',httpOnly:true,secure:true
+    })
+  },{high,medium})
+  await page.evaluate(id=>{
+    const prefs=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
+    if(prefs.history)delete prefs.history[id]
+    localStorage.setItem('zhiyu1',JSON.stringify({...prefs,streaming:'low'}))
+    localStorage.setItem('zhiyu-sites-1',JSON.stringify({douyin:true,bili:false}))
+  },id)
+  await page.reload()
+  await key('settings').click()
+  await key('logout-douyin').waitFor()
+  assert.equal(await key('default-low').getAttribute('aria-pressed'),'true')
+  await key('nav-explore').click()
+  await key('grid-qiuzhi').click()
+  const row=key('episode-'+id)
+  async function expectSize(height){
+    await page.waitForFunction(h=>{
+      const v=document.querySelector('video')
+      return v?.videoHeight===h&&v.readyState>=2&&!v.seeking&&!document.querySelector('.screen .busy')
+    },height)
+    assert.equal(await page.locator('.resolution').innerText(),height===1080?'1920 × 1080':'1280 × 720')
+    assert.equal(await page.locator('.official').count(),0)
+  }
+  await row.click()
+  await expectSize(1080)
+  await page.locator('video').evaluate(v=>{v.pause();v.currentTime=3})
+  await expectSize(1080)
+  await key('play-quality').click()
+  await checkMenu(3)
+  assert.equal(await key('douyin-official').count(),0)
+  await key('stream-medium').click()
+  await expectSize(720)
+  await key('play-quality').click()
+  await checkMenu(3)
+  assert.match(await key('stream-high').innerText(),/1080P/)
+  await key('stream-high').click()
+  await expectSize(1080)
+  assert.ok(await page.locator('video').evaluate(v=>v.paused&&Math.abs(v.currentTime-3)<.4))
+  const offsets=await app.evaluate(()=>globalThis.attempts.filter(x=>x[1]==='/aweme/v1/playwm/'&&/^bytes=[1-9]\d*-\d+$/.test(x[2])))
+  assert.ok(offsets.some(x=>x[3]==='1080p')&&offsets.some(x=>x[3]==='720p'))
+  console.log('PASS Douyin misleading 720 metadata and low default, real 1080 and 720 decodes, sparse menu, paused switch back')
+  await page.keyboard.press('Escape')
+  await page.locator('video').waitFor({state:'detached'})
+  await app.evaluate(({session},id)=>{
+    globalThis.qaOnly720=true
+    globalThis.officialViews=0
+    // A local page in the QA profile models the provider's ordinary menu.
+    // A higher locked tier must not be clicked. No real login or web traffic.
+    session.fromPartition('persist:zhiyu-douyin').protocol.handle('https',req=>{
+      if(req.url!=='https://www.douyin.com/video/'+id)return new Response('denied',{status:403})
+      globalThis.officialViews++
+      return new Response(`<!DOCTYPE html><meta charset="utf-8">
+        <div class="xgplayer"><video muted width="480" height="270" src="data:video/mp4;base64,${globalThis.qaMedium.toString('base64')}"></video>
+        <div class="xgplayer-controls"><button>智能</button>
+        <ul><li aria-disabled="true" onclick="window.locked=true">4K 会员</li>
+        <li onclick="switchQuality()">1080P 超清</li><li>720P</li></ul></div></div>
+        <script>function switchQuality(){
+          const v=document.querySelector('video'),pos=v.currentTime
+          if(window.locked)return
+          v.pause()
+          v.src='data:video/mp4;base64,${globalThis.qaHigh.toString('base64')}'
+          v.currentTime=pos
+        }</script>`,{headers:{'Content-Type':'text/html'}})
+    })
+  },id)
+  await row.click()
+  await expectSize(720)
+  await page.locator('video').evaluate(v=>{v.pause();v.currentTime=4})
+  await expectSize(720)
+  await key('play-quality').click()
+  await checkMenu(2)
+  const text=await page.locator('.quality-menu').innerText()
+  assert.doesNotMatch(text,/1080P/)
+  assert.equal((text.match(/720P/g)||[]).length,1)
+  assert.equal(await key('douyin-official').isVisible(),true)
+  await page.keyboard.press('ArrowUp')
+  assert.equal(await key('douyin-official').evaluate(b=>b===document.activeElement),true)
+  assert.equal(await app.evaluate(()=>globalThis.officialViews),0)
+  await key('douyin-official').click()
+  await page.waitForFunction(()=>document.querySelector('.portal-copy small')?.innerText.includes('1920 × 1080'))
+  assert.equal(await app.evaluate(()=>globalThis.officialViews),1)
+  const frame=await page.evaluate(()=>window.ZhiyuDesktop.call('platformAction',{site:'douyin',action:'inspect'}))
+  assert.ok(frame.position>=4&&frame.position<10)
+  assert.equal(frame.height,1080)
+  await key('site-normal').click()
+  await expectSize(720)
+  await page.locator('video').evaluate(v=>v.pause())
+  assert.ok(await page.locator('video').evaluate((v,pos)=>Math.abs(v.currentTime-pos)<1,frame.position))
+  console.log('PASS in-app Douyin official handoff only by explicit click, best unlocked option, seek and return via local page')
+  await app.evaluate(()=>{globalThis.qaOnly720=false})
+  await key('play-quality').click()
+  await checkMenu(3)
+  await key('stream-high').click()
+  await expectSize(1080)
+  await key('player-download').click()
+  await key('ok').click()
+  const job=await wait(id,j=>j.state==='done')
+  assert.equal(job.bytes,fs.statSync(high).size)
+  await key('play-source').click()
+  await key('use-offline').click()
+  await page.waitForFunction(()=>document.querySelector('.source-selector')?.innerText==='离线播放')
+  await expectSize(1080)
+  console.log('PASS Douyin 720 only deduplicated, explicit menu recheck to 1080, highest download and offline decode')
+}
 async function signedPlayback(){
   const episode=programs.langhua.find(e=>e.id==='BV1NA1CzFEzJ')
   assert.ok(episode?.title.includes('烧烤幕后'))
@@ -443,7 +568,11 @@ try{
   }
   const requests=await app.evaluate(()=>globalThis.attempts)
   assert.deepEqual(requests.filter(row=>row[1]==='/x/player/playurl').map(row=>row[3]),['80','80'])
-  const ratios=requests.filter(row=>row[1]==='/aweme/v1/playwm/').map(row=>row[3])
+  const routed=requests.filter(row=>row[1]==='/aweme/v1/playwm/')
+  // The 360p signal triggers a comparison. Only these bounded header checks
+  // may request the alternative. All transfer bytes must use the winning route.
+  assert.deepEqual(routed.filter(row=>row[2]==='bytes=0-16383').map(row=>row[3]),['1080p','720p','1080p','720p'])
+  const ratios=routed.filter(row=>row[2]!=='bytes=0-16383').map(row=>row[3])
   assert.ok(ratios.length>=2&&ratios.every(r=>r==='1080p'))
   console.log('PASS initial and resumed transfers request best quality with old economy and lowest online preset')
   await key('settings').click()
@@ -611,6 +740,10 @@ try{
   assert.equal(await button.isDisabled(),true)
   assert.deepEqual(errors,[])
   console.log('PASS fullscreen player download confirm, cancel, pause/resume, independent quality and offline playback',qns)
+  await close()
+  await open(false)
+  page.on('pageerror',e=>errors.push(e.message))
+  await douyinPlayback()
   await close()
   await open(false)
   page.on('pageerror',e=>errors.push(e.message))

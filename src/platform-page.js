@@ -151,23 +151,25 @@ export function inspect({site,video,page,action,position}) {
     const controls=player?.querySelector(bili?'.bpx-player-ctrl-quality, [aria-label="清晰度"]':
       'xg-controls,.xgplayer-controls,[data-e2e="video-player-controls"],[class*="player-controls"]')
     if(!controls||!visible(controls))return {...result,quality:'unknown'}
+    const qualityLabel=/^(?:(?:超高清|高清|超清|标清|原画)\s*)?(4K|2160P|1440P|1080P|720P|540P|480P|360P)(?:\s*(?:超高清|超清|高清|准高清|高码率|标清|流畅|原画|60帧))?(?:\s*(?:登录即享|大会员|会员))?$/i
     const trigger=bili?controls:[...controls.querySelectorAll('button,[role="button"],[data-e2e*="quality"],[class*="quality"],[class*="clarity"],span,div')]
-      .find(el=>el.childElementCount<3&&visible(el)&&/^(智能|高清|超清|标清|原画|[0-9]+P)$/.test(label(el)))
+      .find(el=>el.childElementCount<3&&!el.closest('li,[role="option"],a,form,[role="dialog"]')&&visible(el)&&
+        (/^(智能|自动|高清|超清|标清|原画)$/.test(label(el))||qualityLabel.test(label(el))))
     if(!trigger)return {...result,quality:'unknown'}
     trigger.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
     const choices=[]
     const rows=controls.querySelectorAll(bili?'.bpx-player-ctrl-quality-menu-item,[role="option"],[role="listitem"],li':
-      'li,[role="option"],[class*="quality"],[class*="clarity"],div,span')
+      'li,[role="option"],[class*="quality"],[class*="clarity"],button,div,span')
     for(const el of rows){
       if(el===trigger||el.contains(trigger)||el.childElementCount>4||!visible(el)||el.closest('a,form,[role="dialog"]'))continue
       const text=label(el)
       if(text.length>40)continue
-      const m=/^(?:(?:高清|超清|标清|原画)\s*)?(4K|2160P|1440P|1080P|720P|540P|480P|360P)(?:\s*(?:超高清|高清|准高清|高码率|标清|流畅|60帧))?(?:\s*(?:登录即享|大会员|会员))?$/i.exec(text)
+      const m=qualityLabel.exec(text)
       if(!m)continue
       const row=el.closest('li,[role="option"],[role="listitem"],.bpx-player-ctrl-quality-menu-item')||el
       const context=label(row)+' '+(row.getAttribute('title')||'')+' '+(row.getAttribute('aria-label')||'')
-      const locked=el.closest('[aria-disabled="true"],[disabled],[class*="locked"],[class*="disabled"]')||
+      const locked=el.closest('[aria-disabled="true"],[disabled],[class*="locked"],[class*="disabled"],[class*="vip"]')||
         row.querySelector('[class*="vip"],[class*="lock"]')||/登录|会员|专属|付费|试看|购买/.test(context)
       const height=m[1].toUpperCase()==='4K'?2160:parseInt(m[1],10)
       choices.push({el,height,locked})

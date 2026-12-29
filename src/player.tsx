@@ -12,7 +12,8 @@ interface Props {
   job?:Job
   download:()=>void
   blocked:boolean
-  resolve:(mode:PlayMode,quality:Quality,position:number)=>Promise<PlayerRequest>
+  resolve:(mode:PlayMode,quality:Quality,position:number,selected:boolean)=>Promise<PlayerRequest>
+  official?:(position:number)=>void
   progress:(id:string,pos:number,duration:number)=>void
   leave:(reason?:string)=>void
 }
@@ -26,7 +27,8 @@ function savedVolume(){
 }
 
 type MenuKind='source'|'quality'
-function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
+function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal,official}:{
+  official?:()=>void
   item:Session;offlineReady:boolean;resolution:string;disabled:boolean
   select:(mode:PlayMode,quality:Quality,expectedHeight?:number)=>void;reveal:()=>void
 }){
@@ -44,6 +46,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
     void getChoices(item.id,media.variants,level,resolution).then(rows=>{if(active)setChoices(rows)})
     return ()=>{active=false}
   },[open,item.id,media,level,resolution])
+  const showOfficial=official&&choices&&choices.every(row=>row.height<1080)
   const source=media?'在线播放':'离线播放'
   const toggle=(key:MenuKind)=>{setOpen(old=>old===key?undefined:key);reveal()}
   useEffect(()=>{
@@ -61,7 +64,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
         close()
         box.querySelector<HTMLButtonElement>('[data-key="play-'+open+'"]')?.focus()
       }else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-        const items=Array.from(box.querySelectorAll<HTMLButtonElement>('[role=menuitemradio]:not(:disabled)'))
+        const items=Array.from(box.querySelectorAll<HTMLButtonElement>('[role=menuitemradio]:not(:disabled),[role=menuitem]:not(:disabled)'))
         const i=items.indexOf(document.activeElement as HTMLButtonElement)
         items[(i+(e.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus()
       }else return
@@ -78,7 +81,7 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
       document.removeEventListener('keydown',keys,true)
     }
   },[open,choices])
-  const choose=(mode:PlayMode,q=level,expectedHeight?:number)=>{
+  const choose=(mode:PlayMode,q=!media&&item.site==='douyin'?'high':level,expectedHeight?:number)=>{
     setOpen(undefined);reveal()
     if((mode==='online')===!!media&&q===level&&!expectedHeight)return
     select(mode,q,expectedHeight)
@@ -102,11 +105,14 @@ function PlaybackChoices({item,offlineReady,resolution,disabled,select,reveal}:{
     {open==='quality'&&editable&&<div className="play-menu quality-menu" role="menu" aria-label="在线画质">
       <strong>在线画质 <small>当前 {actual}</small></strong>
       {!choices?<p role="status">正在核对画质…</p>:choices.map(row=>
-        <button key={row.key} data-key={'stream-'+row.key} role="menuitemradio" aria-checked={row.current} onClick={()=>row.current?choose('online'):choose('online',row.key,row.height)}>
+        <button key={row.key+'-'+row.detail} data-key={row.current&&choices.some(v=>!v.current&&v.key===row.key)?'stream-current':'stream-'+row.key} role="menuitemradio" aria-checked={row.current} onClick={()=>row.current?choose('online'):choose('online',row.key,row.height)}>
           {row.label}<small>{row.detail}</small>{row.current&&<Check/>}
         </button>
       )}
-      {choices&&<p>{choices.length<2?'当前仅确认这一档画质。':'仅影响本次播放，下载自动选最高画质。'}</p>}
+      {showOfficial&&<button data-key="douyin-official" role="menuitem" disabled={!online} onClick={official}>
+        抖音官方播放器<small>应用内打开</small>
+      </button>}
+      {choices&&<p>{showOfficial?'可用登录状态试播。下载仍按公开片源。':choices.length<2?'当前仅确认这一档画质。':'仅影响本次播放，下载自动选最高画质。'}</p>}
     </div>}
   </div>
 }
@@ -121,7 +127,7 @@ function PlayerDownload({job,download,disabled}:{job?:Job;download:()=>void;disa
   </button>
 }
 
-export function Player({session,job,download,blocked,resolve,progress,leave}:Props){
+export function Player({session,job,download,blocked,resolve,official,progress,leave}:Props){
   const [s,setSession]=useState(session)
   const ref=useRef<HTMLVideoElement>(null)
   const root=useRef<HTMLDivElement>(null)
@@ -168,7 +174,7 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
     setWarning('')
     v.pause()
     try{
-      const request=await resolve(mode,quality,position)
+      const request=await resolve(mode,quality,position,!!expectedHeight)
       if(!mounted.current)return
       if(expectedHeight&&request.media?.served&&request.media.served!==quality)throw Error('该画质已不可用，已保留原播放')
       const result=await call('play',request)
@@ -401,7 +407,8 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
         <button aria-label="前进 10 秒" onClick={()=>seek(10)}><RotateCw/></button>
         <span className="play-time">{formatTime(time)} / {formatTime(end)}</span><div className="spacer"/>
         <PlayerDownload job={job} download={download} disabled={switching||!s.media||!s.canOnline}/>
-        <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}/>
+        <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}
+          official={official?()=>official(ref.current?.currentTime||time):undefined}/>
         <div className="volume">
           <button aria-label={sound.muted?'开启声音':'静音'} title={sound.muted?'开启声音 (M)':'静音 (M)'} onClick={mute}>{sound.muted?<VolumeX/>:<Volume2/>}</button>
           <input aria-label="音量" aria-valuetext={level+'%'} type="range" min={0} max={100} step={1} value={level} onChange={e=>adjust(+e.target.value)}/>

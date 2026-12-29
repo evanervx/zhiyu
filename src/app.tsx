@@ -1,10 +1,10 @@
 import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {version as desktopVersion} from '../package.json'
+import {version as appVersion} from '../package.json'
 import {Bookmark, Check, ChevronRight, CircleAlert, Download, Link2, ListFilter, Play, Search, Star, Trash2, Usb, X} from 'lucide-react'
 import {channels as builtIn, programs, match, preferences, topicKeys, topics, topicArt, art, thumb, editorial, featured, profileCount, artwork, fromShare, labels} from './catalog'
 import type { Prefs } from './catalog'
-import {call, errorMessage,getChoices,highSource,read,target} from './bridge'
+import {call, errorMessage,getChoices,highSource,inspectDouyin,selectDouyin,read,target} from './bridge'
 import { Header, Card, Hero, Shelf, Empty, Info, Downloads, tv, destination, EpisodePic, partLabel } from './views'
 import type { Page,MainProps } from './views'
 import {Player} from './player'
@@ -86,12 +86,13 @@ function App(){
     toastTimer.current=window.setTimeout(()=>setStatus(''),3600)
   }
   const accounts=useAccounts(page==='settings',note)
-  function portalFor(s:Selection){
+  function portalFor(s:Selection,position=prefs.history[s.episode.id]?.pos||0){
     const site=platformOf(s)
     if(!site||!inView(s))return note('该节目不在当前可播放范围内')
     if(!navigator.onLine)return note('请先联网再打开平台网页')
     showInfo(undefined)
-    setPortal({site,item:s,position:prefs.history[s.episode.id]?.pos||0})
+    setSession(undefined)
+    setPortal({site,item:s,position})
   }
   function persist(change:Partial<Prefs>){setPrefs(old=>({...old,...change}))}
   useEffect(()=>{try{localStorage.setItem('zhiyu1',JSON.stringify(prefs))}catch{note('本机存储不足，偏好设置未能保存')}},[prefs])
@@ -300,14 +301,14 @@ function App(){
     try {await action(valid)}catch(err){if(valid())note(errorMessage(err))}
     finally {if(valid())setBusy('')}
   }
-  async function playback(s:Selection,mode:PlayMode|'auto',quality:Quality,position:number):Promise<PlayerRequest>{
+  async function playback(s:Selection,mode:PlayMode|'auto',quality:Quality,position:number,fromMenu=false):Promise<PlayerRequest>{
     const e=s.episode,c=s.channel,canOnline=c.id!=='local'&&inView(s)
     const local=(await call('jobs')).some(j=>j.id===e.id&&j.state==='done')
     const offline=mode==='offline'||mode==='auto'&&local
     if(offline&&!local)throw Error(tv?'请插回保存本集的 U 盘':'本集尚未下载完成')
     if(!offline&&!canOnline)throw Error('当前没有可用在线片源')
     if(!offline&&!navigator.onLine)throw Error('当前未联网，请先连接网络')
-    const media=offline?undefined:await resolveMedia(s,false,trackVideo(s,read),quality,prepare,highSource())
+    const media=offline?undefined:await resolveMedia(s,false,trackVideo(s,read),quality,prepare,highSource(),fromMenu?selectDouyin:inspectDouyin)
     return {id:e.id,title:c.name+' · '+e.title,position,media,quality,canOnline,canOffline:local,site:c.source||c.site,
       poster:e.image?.startsWith('covers/')?e.image:art(c.id)}
   }
@@ -317,7 +318,8 @@ function App(){
     lastCard.current=keyOf()
     run('准备播放',async valid=>{
       // Login may change the available stream, never the destination of a Play action.
-      const request=await playback(s,onlineOnly?'online':'auto',prefs.streaming,position)
+      const initialQuality=(s.channel.source||s.channel.site)==='douyin'?'high':prefs.streaming
+      const request=await playback(s,onlineOnly?'online':'auto',initialQuality,position)
       if(!valid())return
       playingItem.current=s
       const result=await call('play',request)
@@ -344,7 +346,7 @@ function App(){
           return {...reply,choices:await getChoices(reply.id,e.variants||[],e.quality,e.pixels||'')}
         }
         if(e.mode!=='online'&&e.mode!=='offline')throw Error('无效的播放方式')
-        const req=await playback(s,e.mode,e.quality,0)
+        const req=await playback(s,e.mode,e.quality,0,!!e.selected)
         return {...reply,media:req.media}
       }
       void handle().then(
@@ -369,7 +371,7 @@ function App(){
     const store=await call('storage')
     if(!store.writable||job&&tv&&store.volume!==job.volume)throw Error(tv?'请插回原 U 盘并选择保存目录':'当前存储不可写')
     if(!valid())return
-    const media=await resolveMedia(s,true,trackVideo(s,read),undefined,prepare,highSource())
+    const media=await resolveMedia(s,true,trackVideo(s,read),undefined,prepare,highSource(),inspectDouyin)
     if(!valid())return
     if(media.size&&store.free!==undefined&&store.free>=0&&media.size>store.free+(job?.bytes||0))throw Error('空间不足，请清理后再试')
     await call('download',{id:e.id,media,volume:store.volume,request})
@@ -619,11 +621,11 @@ function App(){
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
           <button className="action glass compact" data-key="only" onClick={()=>chosenCount?persist({onlyChosen:!prefs.onlyChosen}):note('请先在栏目详情中添加精选')}>{onlyChosen?'只显示自选':'自选和推荐'} · {chosenCount}</button></div>
-        <div className="setting"><div><strong>默认在线画质</strong><small>用于开始在线播放。播放时可选本集实际提供的画质，下载始终选最高可用画质。</small></div>
+        <div className="setting"><div><strong>默认在线画质</strong><small>抖音优先播放最高可用画质，可在播放时切换。以下设置用于其他平台的在线播放。</small></div>
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
         <div className="setting"><div><strong>本机观看记录</strong><small>收藏、播放进度及已添加节目仅保存在当前设备。</small></div><button className="action glass compact" data-key="reset" onClick={()=>showModal({title:'清空观看记录？',body:'将移除本机续播进度，已下载的视频和收藏仍保留。',confirm:'清空',destructive:true,act:()=>persist({history:{}})})}>清空进度</button></div>
-        <div className="setting"><div><strong>知屿 · {target==='windows'?desktopVersion:'0.3.7'}</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
+        <div className="setting"><div><strong>知屿 · {appVersion}</strong><small>{channels.length-removed.size} 个通识频道 · 播放时会临时缓冲，离线观看请先下载。实际播放与下载取决于平台权限。</small></div></div>
       </section>}
     </main>
     {modal&&<div className="veil" onMouseDown={e=>{if(e.target===e.currentTarget)back()}}><form className="dialog" role="dialog" aria-modal="true" onSubmit={e=>{e.preventDefault();modal.act();showModal(undefined)}}>
@@ -640,7 +642,9 @@ function App(){
       regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}
     {official&&<ProfilePanel source={official} linked={accounts.linked.douyin&&signed(accounts.states.douyin)} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
-    {session&&<Player session={session} job={jobs[session.id]} download={()=>download(playingItem.current!)} blocked={!!modal||!!busy} resolve={(mode,q,pos)=>playback(playingItem.current!,mode,q,pos)} progress={remember} leave={leave}/>}
+    {session&&<Player session={session} job={jobs[session.id]} download={()=>download(playingItem.current!)} blocked={!!modal||!!busy} resolve={(mode,q,pos,selected)=>playback(playingItem.current!,mode,q,pos,selected)}
+      official={session.site==='douyin'&&accounts.linked.douyin&&signed(accounts.states.douyin)?pos=>portalFor(playingItem.current!,pos):undefined}
+      progress={remember} leave={leave}/>}
     {busy&&<div className="veil busy-bg"><div className="busy"><i/>{busy}<button className="round" aria-label="取消操作" onClick={back}><X/></button></div></div>}
     {status&&<div role="status" className="toast">{status}</div>}
   </>

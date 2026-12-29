@@ -139,7 +139,7 @@ class PlayerActivity:Activity() {
             io.execute{
                 try{
                     val file=Transfers.local(this,id)
-                    runOnUiThread{if(valid())commitChange(Stream(file,null,old.quality))}
+                    runOnUiThread{if(valid())commitChange(Stream(file,null,if(id.matches(Regex("[0-9]{16,22}")))"high" else old.quality))}
                 }catch(e:Exception){runOnUiThread{if(valid())rejectChange(e.messageForUser())}}
             }
             return
@@ -165,7 +165,7 @@ class PlayerActivity:Activity() {
                 }catch(e:Exception){rejectChange(e.messageForUser())}
             }
         }
-        resolver.send(PlayerRequestCode.SOURCE,Bundle().apply{putString("id",id);putString("quality",choice);putParcelable("reply",reply)})
+        resolver.send(PlayerRequestCode.SOURCE,Bundle().apply{putString("id",id);putString("quality",choice);putBoolean("selected",expectedHeight>0);putParcelable("reply",reply)})
     }
     private fun commitChange(next:Stream){
         val p=player?:return

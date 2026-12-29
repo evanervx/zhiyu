@@ -52,6 +52,7 @@ export interface Job {
   stamp: number
 }
 export type Quality = 'high' | 'medium' | 'low'
+export interface DouyinRange {url:string;header:string;total:number}
 export interface Variant {key:Quality; height?:number; bandwidth?:number; probe?:string; cid?:string; duration?:number}
 export interface Choice {key:Quality; height:number; label:string; detail:string; current:boolean}
 export type PlayMode = 'online' | 'offline'
@@ -114,6 +115,7 @@ export interface Calls {
   expand: [{url: string}, string]
   prepare: [{id:string;media:Media}, string]
   sample: [{id:string;url:string},string]
+  douyinRange: [{id:string;url:string;start:number},DouyinRange|null]
   biliHeader: [{id:string;url:string;end:number},{header:string;total:number}]
   switchSource: [{request:number; id:string; media?:Media; choices?:Choice[]; queued?:boolean; error?:string},void]
   play: [PlayerRequest, {src?: string; kind?: Kind}]
@@ -124,5 +126,5 @@ export interface Calls {
   closePlayer: [undefined, void]
   exit: [undefined, void]
 }
-export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'|'choices'|'playerDownload'; variants?:Variant[]; pixels?:string; request?:number; mode?:PlayMode; quality?:Quality; id?:string; pos?:number; duration?:number; message?:string}
+export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'|'choices'|'playerDownload'; variants?:Variant[]; pixels?:string; request?:number; mode?:PlayMode; quality?:Quality; selected?:boolean; id?:string; pos?:number; duration?:number; message?:string}
 export type Call = <K extends keyof Calls>(method: K, ...args: Calls[K][0] extends undefined ? [] : [Calls[K][0]]) => Promise<Calls[K][1]>

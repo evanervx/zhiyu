@@ -3,7 +3,7 @@ import { createReadStream, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
-import { biliHeader, guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
+import { biliHeader, douyinRange, guardMedia, metadata, prepare, readText, remote, sample } from './http.ts'
 import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
 import {accountState,accountText,signOut} from './accounts.ts'
@@ -175,6 +175,7 @@ app.whenReady().then(()=>{
         case 'expand': return await metadata(p.url,true)
         case 'biliHeader': return await biliHeader(p.id,p.url,p.end)
         case 'sample': return await sample(p.id,p.url)
+        case 'douyinRange': return await douyinRange(p.id,p.url,p.start)
         case 'prepare': return await prepare(p.id,p.media)
         case 'play': return begin(p)
         case 'download': return library.add(p.id,p.media)

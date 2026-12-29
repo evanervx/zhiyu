@@ -195,7 +195,15 @@ test('Douyin requests HD only on the plain public watermarked quality selector',
   assert.deepEqual(checked,[high,high,high,base].map(url=>[dy.episode.id,url]))
   for(const [width,height] of [[1280,720],[720,1280],[640,360]]){
     const small=async()=>page({video:{width,height,play_addr:{url_list:[base]}}})
-    assert.equal((await resolveMedia(dy,true,small,false,async(_,m)=>m.url)).url,base)
+    // Poster dimensions must not hide a genuine 1080p route. If the
+    // nominal high source is worse, still use the verified original.
+    for(const download of [true,false]){
+      const select=(height)=>resolveMedia(dy,download,small,'high',undefined,undefined,
+        async(_,url)=>({url,shortEdge:url===high?height:720}))
+      assert.equal((await select(1080)).url,high)
+      assert.equal((await select(576)).url,base)
+      assert.equal((await select(720)).shortEdge,720)
+    }
   }
   for(const preference of ['high','medium','low',true,false,undefined]){
     const dl=await resolveMedia(dy,true,fixture(),preference,async(_,m)=>m.url)

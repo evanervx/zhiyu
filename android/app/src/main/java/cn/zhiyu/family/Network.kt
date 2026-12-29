@@ -229,6 +229,31 @@ internal object Network {
             android.util.Base64.encodeToString(it.peekBody(limit.toLong()).bytes(),android.util.Base64.NO_WRAP)
         }
     }
+    fun douyinRange(id:String,url:String,start:Long,read:(String,Long,Int)->Response={u,at,n->
+        open(u,"douyin",offset=at,probe=n)
+    }):JSONObject?{
+        val a=url.toHttpUrl()
+        check(a,"douyin")
+        requireUser(id.matches(Regex("[0-9]{16,22}")) && start in 0..0xffffffffL &&
+            a.host=="aweme.snssdk.com" && a.encodedPath=="/aweme/v1/playwm/" && a.fragment==null &&
+            a.queryParameterValues("line").size<=1 && a.queryParameterValues("ratio").size==1 &&
+            a.queryParameter("ratio") in setOf("540p","720p","1080p") &&
+            a.queryParameterValues("video_id").size==1 && !a.queryParameter("video_id").isNullOrEmpty() &&
+            a.queryParameterNames.all{it in setOf("video_id","ratio","line","logo_name")},"无效的抖音画质请求")
+        val limit=if(start==0L)16384 else 2048
+        val res=try{read(url,start,limit)}catch(e:UnsupportedSource){return null}
+        return res.use{
+            val type=it.header("Content-Type").orEmpty().lowercase()
+            requireUser(!type.startsWith("text/")&&!type.startsWith("application/json"),"平台暂未提供此视频")
+            val range=Regex("""bytes (\d+)-(\d+)/(\d+)""").matchEntire(it.header("Content-Range").orEmpty())?.groupValues
+            val total=(range?.get(3)?:it.header("Content-Length"))?.toLongOrNull()?:0L
+            val valid=if(it.code==206)range!=null && range[1].toLongOrNull()==start && total>start &&
+                range[2].toLongOrNull()==minOf(total,start+limit)-1 else it.code==200 && start==0L
+            requireUser(valid && total>=0,"画质片段与请求不符")
+            val header=android.util.Base64.encodeToString(it.peekBody(limit.toLong()).bytes(),android.util.Base64.NO_WRAP)
+            JSONObject().put("url",it.request.url.toString()).put("total",total).put("header",header)
+        }
+    }
     fun open(url:String, site:String,offset:Long=0,shortLink:Boolean=false,probe:Int=0,onCall:((okhttp3.Call)->Unit)?=null):Response {
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5)
         var address=url.toHttpUrl()
@@ -237,7 +262,7 @@ internal object Network {
             if((i>0||!shortLink&&!allowedEdge(address,site))&&!deliveryRedirect(previous,address,site))check(address,site)
             val request=Request.Builder().url(address)
                 .header("User-Agent",agent(site)).header("Referer",referer(site))
-            if(probe>0)request.header("Range","bytes=0-"+(probe-1)) else if(offset>0)request.header("Range","bytes="+offset+"-")
+            if(probe>0)request.header("Range","bytes="+offset+"-"+(offset+probe-1)) else if(offset>0)request.header("Range","bytes="+offset+"-")
             val call=client.newCall(request.build())
             if(probe>16)call.timeout().deadlineNanoTime(deadline)
             onCall?.invoke(call)

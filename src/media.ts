@@ -197,15 +197,33 @@ export function ownerMatches(c:Channel, name:string, profile?:string) {
 }
 // Only negotiate the public watermarked endpoint's plain quality and delivery options.
 // Never rewrite signed CDN URLs, explicit save links or other playback paths.
-function douyinVariant(url:string,ratio:'1080p'|'540p'){
-  const u=new URL(url), q=u.searchParams
-  if(u.hostname!=='aweme.snssdk.com'||u.pathname!=='/aweme/v1/playwm/'||u.hash||
-    q.getAll('line').length>1||q.getAll('ratio').length!==1||q.get('ratio')!=='720p'||
-    q.getAll('video_id').length!==1||!q.get('video_id')||
-    [...q.keys()].some(k=>!['video_id','ratio','line','logo_name'].includes(k)))return url
-  return url.replace(/([?&]ratio=)720p(?=&|$)/,(_,prefix)=>prefix+ratio)
+export function douyinSelector(url:string){
+  const u=new URL(url),q=u.searchParams
+  return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.hash&&
+    u.hostname==='aweme.snssdk.com'&&u.pathname==='/aweme/v1/playwm/'&&
+    q.getAll('line').length<=1&&q.getAll('ratio').length===1&&
+    ['540p','720p','1080p'].includes(q.get('ratio')||'')&&
+    q.getAll('video_id').length===1&&!!q.get('video_id')&&
+    [...q.keys()].every(k=>['video_id','ratio','line','logo_name'].includes(k))
 }
-async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare):Promise<Media> {
+function douyinVariant(url:string,ratio:'1080p'|'720p'|'540p'){
+  return url.replace(/([?&]ratio=)(?:540|720|1080)p(?=&|$)/,(_,prefix)=>prefix+ratio)
+}
+export type DouyinProbe=(id:string,url:string)=>Promise<{url:string;shortEdge?:number;selected?:boolean}|undefined>
+export async function probeRoute(id:string,url:string,inspect:DouyinProbe,download=false){
+  const other=url.replace(/([?&])line=0(?=&|$)/,'$1line=1')
+  let result
+  try{result=await inspect(id,url)}catch(err){
+    // A gateway error says nothing about the resolution. Retry only the
+    // original download quality. Denials and verification are never retried.
+    if(!download||other===url||!/（50[234]）/.test(String(err)))throw err
+    result=await inspect(id,other)
+    if(!result)throw err
+  }
+  if(!result&&other!==url)result=await inspect(id,other)
+  if(result)return {...result,url:checkUrl(result.url,'douyin')}
+}
+async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,quality:Quality,prepare?:Prepare,inspect?:DouyinProbe):Promise<Media> {
   const d=await dyItem(ep.id,read)
   if(!ownerMatches(c,d.author?.nickname,d.author?.sec_uid))throw Error('视频与当前栏目作者不一致')
   const blocked=[d.status?.allow_download,d.video_control?.allow_download,d.allow_download,d.video?.allow_download]
@@ -218,38 +236,42 @@ async function douyin(c:Channel,ep:Episode,download:boolean,read:ReadPage,qualit
   if(!raw)throw Error('未找到可播放视频')
   const original:Media={site:'douyin',kind:'mp4',url:official(raw,'douyin'),portrait:v.height>v.width}
   if(save)return original
-  const variant=douyinVariant(original.url,quality==='low'?'540p':'1080p')
-  if(variant===original.url)return {...original,fixedQuality:true}
-  // For a source already at or below 720p the alternate rendition can be smaller.
-  const small=v.width>0&&v.height>0&&Math.max(v.width,v.height)<=1280&&Math.min(v.width,v.height)<=720
-  const requestVariant=quality==='low'||(quality==='high'&&!small)
-  // Only the ordinary public selector can be checked. Keep signed and save URLs untouched.
-  const variants:Variant[]=download?[]:levels.filter(k=>k!=='high'||!small).map(key=>({
-    key,probe:key==='medium'?original.url:douyinVariant(original.url,key==='high'?'1080p':'540p')
-  }))
-  for(const url of requestVariant?[variant,original.url]:[original.url]){
-    const playback=download?{}:{variants,served:url===variant?quality:'medium' as Quality}
-    if(!prepare)return {...original,...playback,url}
+  if(!douyinSelector(original.url)||!/[?&]ratio=(?:540|720|1080)p(?=&|$)/.test(original.url))
+    return {...original,fixedQuality:true}
+  // Share-page dimensions describe the upload or poster, not the delivered
+  // video. The plain selector can start on any one of the supported levels.
+  const routes={high:douyinVariant(original.url,'1080p'),medium:douyinVariant(original.url,'720p'),low:douyinVariant(original.url,'540p')}
+  const variant=routes[quality]
+  const variants:Variant[]=download?[]:levels.map(key=>({key,probe:routes[key]}))
+  const probe:DouyinProbe=inspect||asyncPrepare
+  async function asyncPrepare(id:string,url:string){
+    const resolved=prepare?await prepare(id,{...original,url}):url
+    if(resolved)return {url:resolved}
+  }
+  let best:Media|undefined
+  for(const url of quality==='medium'?[variant]:[variant,routes.medium]){
     try{
-      const alternate=url.replace(/([?&])line=0(?=&|$)/,'$1line=1')
-      let final:string
-      try{
-        final=await prepare(ep.id,{...original,url})
-      }catch(err){
-        // A gateway error says nothing about the resolution. Retry the same video and quality.
-        if(!download||alternate===url||!/（50[234]）/.test(String(err)))throw err
-        final=await prepare(ep.id,{...original,url:alternate})
-        if(!final)throw err
+      const checked=await probeRoute(ep.id,url,probe,download)
+      if(!checked)continue
+      const {selected,...stream}=checked
+      const {shortEdge}=stream
+      const playback=download?{}:{variants,served:url===variant?quality:'medium' as Quality}
+      const candidate={...original,...playback,...stream}
+      if(best){
+        // An indeterminate high route can still be decoded. Only displace it
+        // when the fallback is verified HD, or when it beats a known size.
+        if(shortEdge&&(best.shortEdge?shortEdge>best.shortEdge:shortEdge>=1080))return candidate
+        return best
       }
-      // An empty result is an unsupported redirect. Keep the original watermark.
-      if(!final&&alternate!==url)final=await prepare(ep.id,{...original,url:alternate})
-      if(final)return {...original,...playback,url:checkUrl(final,'douyin')}
+      if(!inspect||quality!=='high'||url===routes.medium||(!download&&selected)||(shortEdge&&shortEdge>=1080))return candidate
+      best=candidate
     }catch(err){
-      // The requested variant may be absent. Do not retry denials or verification prompts.
+      if(best)return best
       if(download&&/（50[234]）/.test(String(err)))throw err
       if(url!==variant||!/节目已下架或链接失效|(?:来源暂不可用|节目暂时不可用)（(?:400|404|50[234])）/.test(String(err)))throw err
     }
   }
+  if(best)return best
   throw Error('该作品暂时没有可用的公开线路，请稍后重试')
 }
 export async function cctvItem(link:string, read:ReadPage) {
@@ -314,7 +336,7 @@ async function cctv(ep:Episode, download:boolean, read:ReadPage,quality?:Quality
   if(!list.parts?.length)throw Error('播放列表暂不支持下载')
   return {kind:'hls',url,site:'cctv',segments:list.parts,rendition}
 }
-export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, streaming?:Quality, prepare?:Prepare, high?:HighSource):Promise<Media>{
+export async function resolveMedia(s:Selection, download:boolean, read:ReadPage, streaming?:Quality, prepare?:Prepare, high?:HighSource, inspect?:DouyinProbe):Promise<Media>{
   const c=s.channel
   if(c.pending)throw Error(c.pending)
   if(c.owner&&c.owner!==s.episode.owner||s.episode.profile&&c.profile!==s.episode.profile)
@@ -323,7 +345,7 @@ export async function resolveMedia(s:Selection, download:boolean, read:ReadPage,
   const quality=download||!isQuality(streaming)?'high':streaming
   switch(c.source||c.site) {
     case 'bili': return bili(s.episode,download,read,quality,prepare,high)
-    case 'douyin': return douyin(c,s.episode,download,read,quality,prepare)
+    case 'douyin': return douyin(c,s.episode,download,read,quality,prepare,inspect)
     case 'cctv': return cctv(s.episode,download,read,isQuality(streaming)?quality:undefined)
     default: throw Error('此栏目暂未接入')
   }

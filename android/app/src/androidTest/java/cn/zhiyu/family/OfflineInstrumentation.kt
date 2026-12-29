@@ -67,6 +67,7 @@ class OfflineInstrumentation:Instrumentation(){
             }
             pass("Bilibili same-file redirect restriction")
             checkEdgeTracks()
+            checkDouyinRanges()
             if(accountCheck)checkLocalAccounts(app)
             Transfers.init(app)
             if(app.isTv()){
@@ -199,8 +200,8 @@ class OfflineInstrumentation:Instrumentation(){
     private fun checkLoginPage(app:Context){
         val reader=app.assets.open("platform-page.js").bufferedReader().use{it.readText()}
         val html="""<!doctype html><meta charset=utf-8><h2>扫码登录</h2><p>二维码失效<br>点击刷新</p>
-            <div role="tablist"><button type="button" role="tab" onclick="window.mode=1">验证码登录</button>
-            <button type="button" role="tab" onclick="window.mode=2">密码登录</button></div>
+            <div role="tablist"><button type="button" role="tab" onclick="this.setAttribute('aria-selected','true');window.mode=1">验证码登录</button>
+            <button type="button" role="tab" onclick="this.setAttribute('aria-selected','true');window.mode=2">密码登录</button></div>
             <form><button onclick="window.sent=true">发送验证码</button></form><aside>访问太频繁，请稍后再试</aside>"""
         val code="""(()=>{
             $reader
@@ -208,10 +209,17 @@ class OfflineInstrumentation:Instrumentation(){
             const tab=action=>ZhiyuSite.inspect({site:'douyin',action})
             const results=[state(),tab('inspect').tabs?.sms,tab('passwordTab').selected,window.mode,
                 tab('smsTab').selected,window.mode,!!window.sent]
-            for(const tag of ['aside','p','h2']){
-                document.querySelector(tag).remove()
-                results.push(state())
-            }
+            document.querySelector('aside').remove()
+            results.push(state())
+            document.querySelector('p').remove()
+            results.push(state()) // A heading without a loaded graphic is not scannable.
+            const heading=document.querySelector('h2')
+            const graphic=document.createElement('canvas')
+            graphic.width=graphic.height=140
+            heading.appendChild(graphic)
+            results.push(state())
+            heading.remove()
+            results.push(state())
             document.title='安全验证'
             results.push(state())
             return results
@@ -233,7 +241,7 @@ class OfflineInstrumentation:Instrumentation(){
         }
         try{
             check(latch.await(15,TimeUnit.SECONDS)){"Local login fixture timed out"}
-            check(result=="""["rateLimited",true,true,2,true,1,false,"qrExpired","scan","form","verify"]"""){"Unexpected login states $result"}
+            check(result=="""["rateLimited",true,true,2,true,1,false,"qrExpired","form","scan","form","verify"]"""){"Unexpected login states $result"}
         }finally{runOnMainSync{page.destroy()}}
         pass("Android WebView rate limit, password and SMS tabs without sending, expired QR, scan, form and verification")
     }
@@ -274,6 +282,36 @@ class OfflineInstrumentation:Instrumentation(){
         return JSONObject().put("site","bili").put("kind","dash").put("size",video+audio)
             .put("url","https://test.bilivideo.com/dash-v.m4s").put("audioUrl","https://test.bilivideo.com/dash-a.m4s")
             .put("dash",JSONObject().put("video",JSONObject().put("bytes",video)).put("audio",JSONObject().put("bytes",audio)))
+    }
+    private fun checkDouyinRanges(){
+        val id="7000000000000000001"
+        val url="https://aweme.snssdk.com/aweme/v1/playwm/?video_id=test&ratio=1080p&line=0"
+        val bytes=context.assets.open("sample.mp4").use{it.readBytes()}
+        val calls=mutableListOf<Pair<Long,Int>>()
+        val read:(String,Long,Int)->Response={u,at,max->
+            check(u==url)
+            calls.add(at to max)
+            val end=minOf(bytes.size,at.toInt()+max)
+            Response.Builder().protocol(Protocol.HTTP_1_1).request(Request.Builder().url(u).build())
+                .code(206).message("partial").header("Content-Type","video/mp4")
+                .header("Content-Range","bytes "+at+"-"+(end-1)+"/"+bytes.size)
+                .body(bytes.copyOfRange(at.toInt(),end).toResponseBody()).build()
+        }
+        for(at in listOf(0L,73778L,bytes.size-12L)){
+            val part=checkNotNull(Network.douyinRange(id,url,at,read))
+            check(part.getLong("total")==bytes.size.toLong())
+            val data=android.util.Base64.decode(part.getString("header"),android.util.Base64.NO_WRAP)
+            check(data.contentEquals(bytes.copyOfRange(at.toInt(),minOf(bytes.size,at.toInt()+if(at==0L)16384 else 2048))))
+        }
+        check(calls==listOf(0L to 16384,73778L to 2048,(bytes.size-12L) to 2048))
+        for(bad in listOf(url+"&signature=skip",url+"&ratio=720p",url.replace("playwm","play"),url.replace("https:","http:"))){
+            check(runCatching{Network.douyinRange(id,bad,0,read)}.exceptionOrNull() is Notice)
+        }
+        check(runCatching{Network.douyinRange(id,url,-1,read)}.exceptionOrNull() is Notice)
+        check(runCatching{Network.douyinRange(bvid,url,0,read)}.exceptionOrNull() is Notice)
+        check(calls.size==3)
+        check(runCatching{Network.douyinRange(id,url,73778){u,_,n->read(u,0,n)}}.exceptionOrNull() is Notice)
+        pass("Douyin bounded initial and late MP4 ranges, rejects wrong offsets and unapproved selectors")
     }
     private fun checkEdgeTracks(){
         val cid="79425803"

@@ -1,7 +1,7 @@
 import type { Call, Media, NativeEvent, Quality, Target, Variant } from './types.ts'
-import { decodedSize, mp4Height, qualityChoices } from './playback.ts'
+import { decodedSize, inspectMp4, mp4Height, qualityChoices } from './playback.ts'
 import {androidMedia,selectDash,type HighSource} from './dash.ts'
-import { biliProbe } from './media.ts'
+import { biliProbe, probeRoute, type DouyinProbe } from './media.ts'
 import {biliAccountRequest} from './platform.ts'
 type ResponseCallback = (id:string, ok:boolean, data:any)=>void
 declare global{
@@ -120,8 +120,29 @@ async function signedHigh(id:string,cid:string,duration:number,menu=false):Promi
   }
 }
 export function highSource():HighSource|undefined{return linkedBili||restoring?signedHigh:undefined}
-// Only inspect other renditions when the viewer opens the menu. The playing
-// rendition already has reliable dimensions from the actual video decoder.
+// Cache only a verified menu choice for a single immediate switch. A subsequent
+// resolution still rechecks the episode, author and download entitlement.
+const douyinMenu=new Map<string,{until:number;value:{url:string;shortEdge:number}}>()
+export function inspectDouyin(id:string,url:string){
+  return inspectMp4(start=>call('douyinRange',{id,url,start}))
+}
+export const selectDouyin:DouyinProbe=async(id,url)=>{
+  const key=id+'|'+url
+  const cached=douyinMenu.get(key)
+  if(cached){
+    douyinMenu.delete(key)
+    if(cached.until>Date.now())return {...cached.value,selected:true}
+  }
+  return inspectDouyin(id,url)
+}
+function keepRoute(id:string,url:string,value:{url:string;shortEdge:number}){
+  const key=id+'|'+url
+  if(douyinMenu.size>=3)douyinMenu.delete(douyinMenu.keys().next().value!)
+  douyinMenu.set(key,{until:Date.now()+30000,value})
+  window.setTimeout(()=>{if(douyinMenu.get(key)?.value===value)douyinMenu.delete(key)},30000)
+}
+// The current label always comes from the decoder. An explicit menu open may
+// find a higher rendition even if the last high request delivered only 720p.
 export function getChoices(id:string,variants:Variant[],served:Quality,pixels:string){
   // A failed first DASH request must not permanently hide a later usable
   // track. Recheck on an explicit menu open, never on a timer.
@@ -137,6 +158,7 @@ export function getChoices(id:string,variants:Variant[],served:Quality,pixels:st
     if(served!=='high'&&!variants.some(v=>v.key==='high'))
       variants=[{key:'high',cid:part.cid,duration:part.duration},...variants]
   }
+  const douyin=/^\d{16,22}$/.test(id)
   return qualityChoices(variants,served,pixels,async variant=>{
     let expired=false
     let timer:number|undefined
@@ -148,16 +170,22 @@ export function getChoices(id:string,variants:Variant[],served:Quality,pixels:st
       }
       const url=variant.cid?await biliProbe(id,variant,read):variant.probe
       if(expired||!url)return
+      if(douyin){
+        const info=await probeRoute(id,url,inspectDouyin)
+        if(!info?.shortEdge||expired)return
+        keepRoute(id,url,{url:info.url,shortEdge:info.shortEdge})
+        return info.shortEdge
+      }
       const sample=await call('sample',{id,url})
       if(!sample||sample.length>21848)return
       return mp4Height(Uint8Array.from(atob(sample),c=>c.charCodeAt(0)))
     }
     const deadline=new Promise<undefined>(resolve=>{
-      timer=window.setTimeout(()=>{expired=true;resolve(undefined)},variant.key==='high'&&linkedBili&&variant.cid?12000:5500)
+      timer=window.setTimeout(()=>{expired=true;resolve(undefined)},douyin?9500:variant.key==='high'&&linkedBili&&variant.cid?12000:5500)
     })
     try{return await Promise.race([inspect(),deadline])}
     finally{window.clearTimeout(timer)}
-  })
+  },douyin)
 }
 export function errorMessage(err:unknown) {
   const message=String(err instanceof Error?err.message:err).split('Error: ').pop()||''

@@ -2,7 +2,7 @@ import https from 'node:https'
 import type { IncomingMessage } from 'node:http'
 import {dashRows,edgeCid,maxIndex,tracks,trackUrl,validIndex} from '../src/dash.ts'
 import {biliAccountRequest} from '../src/platform.ts'
-import { checkUrl, UnsupportedSource } from '../src/media.ts'
+import { checkUrl, douyinSelector, UnsupportedSource } from '../src/media.ts'
 import type { Site, Media } from '../src/types.ts'
 
 const mobile='Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
@@ -136,6 +136,9 @@ export async function sample(id:string,url:string) {
     throw Error('不支持检测该视频地址')
   const limit=16384
   const {res}=await remote(url,site,'bytes=0-'+(limit-1),AbortSignal.timeout(5000))
+  return boundedHeader(res,limit)
+}
+async function boundedHeader(res:IncomingMessage,limit:number){
   const bytes:Buffer[]=[]
   let size=0
   try{
@@ -147,6 +150,27 @@ export async function sample(id:string,url:string) {
       if(size>=limit)break
     }
     return Buffer.concat(bytes).toString('base64')
+  }finally{res.destroy()}
+}
+// Only the public, watermarked selector is eligible. Validate every redirect
+// and never accept caller-supplied offsets on unrelated sites or signed URLs.
+export async function douyinRange(id:string,url:string,start:number) {
+  guardMedia(id,{kind:'mp4',site:'douyin',url})
+  if(!douyinSelector(url)||!Number.isSafeInteger(start)||start<0||start>0xffffffff)
+    throw Error('无效的抖音画质请求')
+  const limit=start?2048:16384
+  const result=await remote(url,'douyin','bytes='+start+'-'+(start+limit-1),AbortSignal.timeout(5000))
+    .catch(e=>{if(e instanceof UnsupportedSource)return null;throw e})
+  if(!result)return null
+  const {res}=result
+  try{
+    if(/^(text\/|application\/json)/i.test(res.headers['content-type']||''))throw Error('平台暂未提供此视频')
+    const range=/^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers['content-range']||'')
+    const total=Number(range?.[3]||res.headers['content-length'])||0
+    if(!Number.isSafeInteger(total)||total<0||
+      (res.statusCode===206?(!range||Number(range[1])!==start||Number(range[2])!==Math.min(total,start+limit)-1||total<=start):start!==0))
+      throw Error('画质片段与请求不符')
+    return {url:result.url,total,header:await boundedHeader(res,limit)}
   }finally{res.destroy()}
 }
 export async function prepare(id:string,media:Media) {
