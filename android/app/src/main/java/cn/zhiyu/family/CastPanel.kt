@@ -92,7 +92,8 @@ internal class CastPicker(private val host:Activity,private val picked:(CastTarg
 
 // A single remote view is used by the player and by the catalogue while
 // browsing for the next episode. Do not enqueue seeks during a thumb drag.
-internal class CastPanel(private val host:Activity,private val browse:()->Unit,private val quality:(()->Unit)?=null){
+internal class CastPanel(private val host:Activity,private val browse:()->Unit,private val quality:(()->Unit)?=null,
+                         private val step:((String)->Unit)?=null){
     private val ui=CastViews(host)
     private val box=ui.stack()
     private val badge=ui.label("",15,ui.gold,true).apply{
@@ -144,6 +145,12 @@ internal class CastPanel(private val host:Activity,private val browse:()->Unit,p
     private val earlier=ui.button("− 10 秒"){skip(-10000L)}
     private val later=ui.button("+ 10 秒"){skip(10000L)}
     private val source=quality?.let{ui.button("画质"){it()}}
+    private val previousEpisode=ui.button("上一集"){step?.invoke("previous")}
+    private val nextEpisode=ui.button("下一集"){step?.invoke("next")}
+    fun allowSteps(previous:Boolean,next:Boolean){
+        previousEpisode.isEnabled=previous;previousEpisode.alpha=if(previous)1f else .4f
+        nextEpisode.isEnabled=next;nextEpisode.alpha=if(next)1f else .4f
+    }
     private val next=ui.button(if(quality==null)"返回片库" else "换一集"){browse()}
     private val stop=ui.button("停止投屏"){Casting.end()}
     private val dlg:Dialog
@@ -161,6 +168,7 @@ internal class CastPanel(private val host:Activity,private val browse:()->Unit,p
             add(transport,times)
             transport.addView(progress,-1,dp(44))
             add(transport,row(earlier,toggle,later))
+            if(step!=null)add(transport,row(previousEpisode,nextEpisode),6)
             val volumeRow=stack(false).apply{
                 addView(soundLabel)
                 addView(sound,LinearLayout.LayoutParams(0,dp(46),1f))

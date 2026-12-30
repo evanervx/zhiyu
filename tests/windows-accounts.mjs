@@ -83,6 +83,25 @@ try{
       return wc.session===session.fromPartition('persist:zhiyu-'+site)&&
         await wc.executeJavaScript('!window.ZhiyuDesktop&&!window.ZhiyuAndroid&&!window.require')
     },site))
+    if(site==='bili'){
+      const denied=await application.evaluate(async()=>{
+        const win=globalThis.zhiyuMain
+        const wc=win.contentView.children[0].webContents
+        let entered=false
+        wc.once('enter-html-full-screen',()=>{entered=true})
+        // This Electron version may leave the promise pending on denial.
+        // Check the same observable result as on the playback page.
+        const activated=await wc.executeJavaScript(`(()=>{
+          const active=navigator.userActivation.isActive
+          document.documentElement.requestFullscreen().catch(()=>{})
+          return active
+        })()`,true)
+        await new Promise(resolve=>setTimeout(resolve,1000))
+        return activated&&!entered&&!win.isFullScreen()&&await wc.executeJavaScript('!document.fullscreenElement')
+      })
+      assert.ok(denied,'共享播放会话的登录页不应获得全屏权限')
+      console.log('PASS B 站登录页拒绝全屏请求')
+    }
     await application.evaluate(async({session},site)=>{
       const target=session.fromPartition('persist:zhiyu-'+site)
       const bili=site==='bili'

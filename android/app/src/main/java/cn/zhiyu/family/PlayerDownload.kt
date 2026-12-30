@@ -22,6 +22,8 @@ internal class PlayerDownload(
     private var enabled=false
     private var pending=false
     private var visible=true
+    private var disposed=false
+    val busy get()=operation!=null||pending||dialog?.isShowing==true
     private val tick=Runnable{refresh()}
     init{button.setOnClickListener{press()}}
     fun update(allowed:Boolean,waiting:Boolean){
@@ -33,6 +35,7 @@ internal class PlayerDownload(
         refresh()
     }
     fun dismiss(){
+        disposed=true
         dialog?.dismiss()
         handler.removeCallbacksAndMessages(null)
     }
@@ -105,7 +108,7 @@ internal class PlayerDownload(
         io.execute{
             val result=runCatching(task)
             host.runOnUiThread{
-                if(!host.isFinishing&&!host.isDestroyed){
+                if(!disposed&&!host.isFinishing&&!host.isDestroyed){
                     operation=null
                     refresh()
                     result.fold(ok){note(it.messageForUser())}

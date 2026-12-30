@@ -1,5 +1,5 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowLeft,ArrowDownToLine,AppWindow,Pause,Play,RefreshCw,RotateCcw,RotateCw,Settings2,X} from 'lucide-react'
+import {ArrowLeft,ArrowDownToLine,AppWindow,Pause,Play,RefreshCw,RotateCcw,RotateCw,Settings2,X,SkipBack,SkipForward,Maximize,Minimize} from 'lucide-react'
 import {call,errorMessage,target} from './bridge'
 import {labels} from './catalog'
 import {active,usePauseSeconds} from './account-ui'
@@ -8,13 +8,15 @@ import {postID} from './uploads'
 import {statsFor,updateStats} from './video-data'
 import {validTime} from './statistics'
 import {transferPercent} from './views'
-import type {AccountSite,AccountState,Job,PlatformFrame,Selection,SiteAction} from './types'
+import type {AccountSite,AccountState,EpisodeStep,Job,PlatformFrame,Selection,SiteAction} from './types'
+import type {EpisodeOrder} from './episode-order'
 
-export type Portal={site:AccountSite;item?:Selection;position?:number}
-export function SitePanel({source,notice,close,connected,rateLimited,regular,progress,blocked,job,download}:{
+export type Portal={site:AccountSite;item?:Selection;position?:number;order?:EpisodeOrder}
+export function SitePanel({source,notice,close,connected,rateLimited,regular,progress,blocked,job,download,exitFull,change}:{
   source:Portal;notice:string;close:()=>void;connected:(site:AccountSite,state:AccountState)=>void
   regular:(s:Selection,position:number)=>void;progress:(id:string,pos:number,duration:number)=>void
   rateLimited:(keepOpen:boolean)=>void;blocked:boolean;job?:Job;download:(s:Selection)=>void
+  exitFull:React.RefObject<(()=>boolean)|undefined>;change:(s:Selection)=>void
 }){
   const {site,item,position=0}=source
   const provider=labels[site]
@@ -29,6 +31,11 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   const performing=useRef(false)
   const hidden=useRef(false)
   const mounted=useRef(false)
+  const steps=item&&source.order?.steps(item.episode.id)
+  const [full,setFull]=useState(false),[quiet,setQuiet]=useState(false)
+  const screen=useRef({full:false,busy:false,last:0,quiet:false}).current
+  const resizeBar=useRef<()=>void>(()=>{})
+  const [switching,setSwitching]=useState(false)
   const callbacks=useRef({connected,progress,rateLimited})
   callbacks.current={connected,progress,rateLimited}
   const douyinLogin=!item&&site==='douyin'
@@ -76,6 +83,93 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     return true
   }
   const action=(action:SiteAction,position?:number)=>call('platformAction',{site,action,position})
+  function reveal(){
+    screen.last=Date.now()
+    if(screen.quiet){screen.quiet=false;setQuiet(false)}
+  }
+  function conceal(){
+    screen.quiet=true
+    setQuiet(true)
+  }
+  useLayoutEffect(()=>{
+    resizeBar.current()
+    // A hidden button cannot receive D-pad focus. Wait for the visible bar
+    // to be committed, including when Back restores the original page.
+    if(target==='tv'&&item&&mounted.current&&!quiet&&!hidden.current)
+      focusKey(full?'site-pause':'site-fullscreen')
+  },[quiet,full])
+  async function fullscreen(enter:boolean){
+    if(!item||screen.busy||enter===screen.full||enter&&performing.current)return
+    screen.busy=true
+    try{
+      if(enter){
+        const fit=await action('expand')
+        if(!mounted.current)return
+        if(!fit.expanded)throw Error('当前页面无法全屏，请等视频出现或切回知屿播放')
+        conceal()
+        resizeBar.current()
+      }
+      const actual=await call('playerFullscreen',{full:enter})
+      if(!mounted.current)return
+      if(actual!==enter)throw Error('全屏切换失败，请重试')
+      screen.full=actual
+      setFull(actual)
+      if(!actual){
+        reveal()
+        await action('restore')
+      }
+      if(mounted.current)explain('')
+    }catch(err){
+      if(!mounted.current)return
+      if(enter){reveal();void action('restore').catch(()=>{})}
+      explain(errorMessage(err))
+    }finally{screen.busy=false}
+  }
+  useLayoutEffect(()=>{
+    if(!item)return
+    exitFull.current=()=>{
+      if(!screen.full&&!screen.busy)return false
+      void fullscreen(false)
+      return true
+    }
+    const changed=(event:Event)=>{
+      if((event as CustomEvent).detail===false&&screen.full&&!screen.busy){
+        screen.full=false;setFull(false);reveal()
+        void action('restore').catch(()=>{})
+      }
+    }
+    window.addEventListener('player-fullscreen',changed)
+    return ()=>{
+      exitFull.current=undefined
+      window.removeEventListener('player-fullscreen',changed)
+    }
+  },[source])
+  async function stepTo(step:EpisodeStep,ended?:PlatformFrame){
+    const next=item&&source.order?.adjacent(item.episode.id,step)
+    if(!next||performing.current||screen.busy||hidden.current)return
+    performing.current=true
+    setSwitching(true)
+    try{
+      const last=ended||await action('inspect').catch(()=>latest.current)
+      if(!mounted.current||hidden.current)return
+      if(last.state==='watch'&&last.duration)latest.current=last
+      change(next)
+    }finally{
+      performing.current=false
+      if(mounted.current)setSwitching(false)
+    }
+  }
+  useLayoutEffect(()=>{
+    if(!item)return
+    latest.current={state:'loading'}
+    paint(latest.current);explain('');wait(false)
+    if(screen.full)conceal()
+    else reveal()
+    return ()=>{
+      const last=latest.current
+      if(last.position&&last.duration)callbacks.current.progress(item.episode.id,last.position,last.duration)
+    }
+  },[source])
   const retry=async()=>{
     if(frame.manualWindow||separate&&frame.state==='loading'||!canRequest())return
     performing.current=true
@@ -92,8 +186,6 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
     return ()=>{
       mounted.current=false
       void call('closeProfile').catch(()=>{})
-      const last=latest.current
-      if(item&&last.position&&last.duration)callbacks.current.progress(item.episode.id,last.position,last.duration)
       requestAnimationFrame(()=>{if(prev?.isConnected&&!document.querySelector('[role=dialog]'))prev.focus({preventScroll:true})})
     }
   },[])
@@ -104,15 +196,16 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   },[blocked])
   useEffect(()=>{
     let disposed=false,next=0,started=false,adjusted=false,tries=0
-    let requestIssued=false,qualityAttempts=0,expired=false
+    let requestIssued=false,qualityAttempts=0,expired=false,endedHandled=false
     let watchUntil=Date.now()+20000,typing=false
     let previousBounds='',ready=false,nextCheck=0,previousFrame:PlatformFrame['state']='loading'
     const install=async(resizing=false)=>{
       if(!bar.current||disposed||halted.current||resizing&&!ready)return
       // The native child has its own bounds, independent of this status card.
-      const top=separate ? .12 : bar.current.getBoundingClientRect().bottom/innerHeight
+      const collapsed=resizing&&item&&screen.quiet
+      const top=collapsed?0:separate ? .12 : bar.current.getBoundingClientRect().bottom/innerHeight
       const bounds=innerWidth+'x'+innerHeight+'@'+top
-      if(!(top>0&&top<=.8)||bounds===previousBounds)return
+      if(!collapsed&&!(top>0&&top<=.8)||bounds===previousBounds)return
       previousBounds=bounds
       try{
         // Changing the window size, keyboard or notice must never navigate.
@@ -129,10 +222,18 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         if(disposed)return
         ready=true
         void install(true)
+        // Some TV WebViews restore focus to the page behind the dialog
+        // when a second WebView is attached. Keep an existing selection.
+        if(target==='tv'&&item&&!screen.quiet&&!hidden.current&&!bar.current?.contains(document.activeElement))
+          focusKey('portal-back')
         if(hidden.current)await action('hide')
         return true
       }catch(err){
         if(!disposed){
+          if(resizing){
+            previousBounds=''
+            reveal()
+          }
           if(separate)paint({state:'unavailable'})
           explain(errorMessage(err))
         }
@@ -174,10 +275,24 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       if(hidden.current||performing.current){next=window.setTimeout(tick,900);return}
       try{
         const f=await action('inspect')
-        if(disposed||halted.current)return
+        if(disposed||halted.current||!mounted.current)return
         // A late login result takes precedence over a stale error overlay.
         if(douyinLogin&&f&&(f.state==='rateLimited'||f.qrLimited)&&!limitedPane.current&&await check(true))return
         if(disposed||limited(f)||halted.current)return
+        if(item&&screen.full&&!screen.busy){
+          if(!f||f.loginRequired||['unavailable','rateLimited','verify'].includes(f.state))await fullscreen(false)
+          else if(f.state==='watch'&&!f.expanded){
+            const fit=await action('expand')
+            if(disposed)return
+            if(!screen.full&&fit.expanded)await action('restore')
+            if(!fit.expanded&&screen.full)await fullscreen(false)
+          }
+          if(disposed)return
+          if(f?.activity)reveal()
+          else if(screen.full&&!screen.quiet&&Date.now()-screen.last>=2800){
+            conceal()
+          }
+        }
         if(!f||f.state==='unavailable'){
           if(!item&&await check(true)||disposed)return
           paint({state:'unavailable'})
@@ -194,7 +309,10 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
         typing=!!f.editing
         // Keep the toolbar height steady during typing. Android's keyboard
         // already resizes the activity. Continue checking local sign-in.
-        if(!typing)paint(prev=>!item&&JSON.stringify(prev)===JSON.stringify(f)?prev:f)
+        // Progress and pointer activity are kept in refs. Painting the entire
+        // toolbar on every fullscreen poll is expensive on older WebViews.
+        if(!typing)paint(prev=>(item?prev.state===f.state&&prev.paused===f.paused&&prev.width===f.width&&prev.height===f.height:
+          JSON.stringify(prev)===JSON.stringify(f))?prev:f)
         if(item&&site==='douyin'&&validTime(f.published)&&!statsFor(item.episode).date){
           updateStats([{id:item.episode.id,title:item.episode.title,date:f.published}])
         }
@@ -208,12 +326,18 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           // Observing a login must never open a dialog or request a QR.
           if(await check())return
         }else if(f.state==='watch'&&f.duration&&!f.loginRequired){
-          if(!started){
+          if(!f.ended)endedHandled=false
+          if(started&&f.ended&&!endedHandled&&steps?.autoNext&&steps.next&&!performing.current&&!screen.busy&&!hidden.current){
+            endedHandled=true
+            await stepTo('next',f)
+          }else if(!started){
             if(position>0&&position<f.duration-3)await action('seek',position)
-            if(f.paused)await action('toggle')
+            if(disposed)return
+            if(f.paused&&!f.ended)await action('toggle')
             started=true
           }else if(!adjusted&&f.width&&f.height){
             const mode=await action('best')
+            if(disposed)return
             adjusted=mode.quality!=='unknown'||++qualityAttempts>=2
             if(mode.quality==='requested')requestIssued=true
             if(mode.quality==='locked'&&Math.min(f.width,f.height)<1080)
@@ -222,21 +346,23 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
           if(!disposed&&requestIssued&&(f.height||0)>=1080&&(f.width||0)>=1080)explain('')
         }
       }catch(err){
+        if(!disposed&&item)reveal()
         if(++tries>=5){if(!disposed){explain(errorMessage(err));wait(true)}return}
       }
       // During initial load, inspect short-lived notices locally. No page reload.
-      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?1400:typing?2300:douyinLogin&&!separate?1350:douyinLogin&&Date.now()<watchUntil?500:1800)
+      if(!disposed&&!halted.current)next=window.setTimeout(tick,item?(screen.full?400:1400):typing?2300:douyinLogin&&!separate?1350:douyinLogin&&Date.now()<watchUntil?500:1800)
     }
     const mountPage=()=>{void install().then(ok=>{if(ok&&!disposed)void tick()})}
     // A minimized window or an opening keyboard can leave no valid rectangle
     // on first render. Start only once, after it becomes measurable.
-    const resize=()=>{if(previousBounds)void install(true);else mountPage()}
+    const resize=()=>{if(ready||previousBounds)void install(true);else mountPage()}
+    resizeBar.current=resize
     const monitor=typeof ResizeObserver==='function'?new ResizeObserver(resize):null
     if(bar.current)monitor?.observe(bar.current)
     window.addEventListener('resize',resize)
     const delay=window.setTimeout(()=>{if(!disposed)wait(true)},12000)
     mountPage()
-    return ()=>{disposed=true;monitor?.disconnect();clearTimeout(next);clearTimeout(delay);window.removeEventListener('resize',resize)}
+    return ()=>{disposed=true;resizeBar.current=()=>{};monitor?.disconnect();clearTimeout(next);clearTimeout(delay);window.removeEventListener('resize',resize)}
   },[source,revision])
   async function press(key:SiteAction){
     if(performing.current||halted.current)return
@@ -258,7 +384,47 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   }
   useEffect(()=>{
     const remote=(ev:KeyboardEvent)=>{
-      if(!item||blocked||target!=='tv'||ev.defaultPrevented)return
+      if(!item||blocked||ev.defaultPrevented||ev.altKey||ev.metaKey||ev.ctrlKey)return
+      if(ev.key==='F11'||ev.key.toLowerCase()==='f'){
+        ev.preventDefault()
+        if(!ev.repeat)void fullscreen(!screen.full)
+        return
+      }
+      if(ev.key==='MediaTrackNext'||ev.key==='MediaTrackPrevious'){
+        ev.preventDefault()
+        if(!ev.repeat)void stepTo(ev.key==='MediaTrackNext'?'next':'previous')
+        return
+      }
+      const control=ev.key==='MediaPlayPause'?'toggle':ev.key==='MediaRewind'?'rewind':ev.key==='MediaFastForward'?'forward':undefined
+      if(control){
+        ev.preventDefault()
+        if(!ev.repeat)void press(control)
+        return
+      }
+      if(screen.full&&target==='tv'){
+        // A hidden toolbar has no focus targets. Transport keys should work
+        // immediately, even after a child WebView received the last gesture.
+        if(ev.key==='ArrowDown'||ev.key==='ContextMenu'&&!screen.quiet){
+          ev.preventDefault()
+          conceal()
+          return
+        }
+        if(screen.quiet&&['ArrowLeft','ArrowRight','Select','Enter'].includes(ev.key)){
+          ev.preventDefault()
+          if(!ev.repeat||ev.key.startsWith('Arrow'))void press(ev.key==='ArrowLeft'?'rewind':ev.key==='ArrowRight'?'forward':'toggle')
+          return
+        }
+      }
+      if(screen.full&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Select','Enter','Tab','ContextMenu'].includes(ev.key)){
+        const wake=screen.quiet
+        reveal()
+        if(wake){
+          ev.preventDefault()
+          if(target!=='tv')requestAnimationFrame(()=>focusKey('site-pause'))
+          return
+        }
+      }
+      if(target!=='tv')return
       if(!['ArrowLeft','ArrowRight','Select'].includes(ev.key)||document.activeElement!==document.body)return
       ev.preventDefault()
       void press(ev.key==='Select'?'toggle':ev.key==='ArrowLeft'?'rewind':'forward')
@@ -294,8 +460,9 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
   const pct=job&&transferPercent(job)
   const label=job?.state==='done'?'已下载':running?(pct!==undefined?pct+'%':'暂停'):job?.state==='paused'?'继续':'下载'
   const methods=douyinLogin&&frame.state!=='verify'?frame.tabs:undefined
-  return <div className={separate?'official login-companion':'official'} role="dialog" aria-modal="true" aria-label={provider+(item?'官方播放':'官方登录')}>
-    <div ref={bar} className={'portal-bar'+(methods?' with-methods':'')}>
+  return <div className={separate?'official login-companion':item?'official site-video':'official'} role="dialog" aria-modal="true" aria-label={provider+(item?'官方播放':'官方登录')}>
+    <div ref={bar} className={'portal-bar'+(methods?' with-methods':'')+(quiet?' quiet':'')} onFocus={reveal}
+      onMouseMove={reveal} onTouchStart={reveal}>
       <div className="portal-text">
         <span className={'site-mark '+site} aria-hidden="true">{site==='bili'?'B':'抖'}</span>
         <div className="portal-copy"><b>{item?item.episode.title:provider+' · 官方登录'}</b>
@@ -304,10 +471,14 @@ export function SitePanel({source,notice,close,connected,rateLimited,regular,pro
       {separate&&frame.state!=='unavailable'&&<button className="action primary" data-key="portal-show" onClick={()=>press('show')}><AppWindow/>显示抖音登录窗口</button>}
       <div className="portal-buttons">
         {separate?<button className="round login-close" data-key="portal-back" onClick={close} aria-label="关闭登录窗口并返回"><X/></button>:
-          <button className="action glass compact" data-key="portal-back" onClick={close}><ArrowLeft/>返回</button>}
-        {item?<><button aria-label="快退十秒" className="round" onClick={()=>press('rewind')}><RotateCcw/></button>
+          <button className="action glass compact" data-key="portal-back" aria-label="返回" onClick={close}><ArrowLeft/><span>返回</span></button>}
+        {item?<><button data-key="site-fullscreen" className="action glass compact" aria-label={full?'退出全屏':'全屏'} title={full?'退出全屏':'全屏'} disabled={switching} onClick={()=>fullscreen(!full)}>
+            {full?<Minimize/>:<Maximize/>}<span>{full?'退出全屏':'全屏'}</span></button>
+          <button aria-label="上一集" title="上一集" data-key="site-previous" className="round" disabled={switching||!steps?.previous} onClick={()=>stepTo('previous')}><SkipBack/></button>
+          <button aria-label="快退十秒" className="round" onClick={()=>press('rewind')}><RotateCcw/></button>
           <button aria-label={frame.paused?'播放':'暂停'} data-key="site-pause" className="round" onClick={()=>press('toggle')}>{frame.paused?<Play/>:<Pause/>}</button>
           <button aria-label="快进十秒" className="round" onClick={()=>press('forward')}><RotateCw/></button>
+          <button aria-label="下一集" title="下一集" data-key="site-next" className="round" disabled={switching||!steps?.next} onClick={()=>stepTo('next')}><SkipForward/></button>
           <button className="round" aria-label="尝试最高可用画质" title="尝试最高可用画质" onClick={()=>press('best')}><Settings2/></button>
           <button className="action glass compact" data-key="site-normal" onClick={()=>regular(item,latest.current.position||position)}>知屿播放</button>
           <button className="action primary compact" data-key="site-download" disabled={job?.state==='done'} onClick={()=>download(item)}>{running?<Pause/>:<ArrowDownToLine/>}{label}</button>

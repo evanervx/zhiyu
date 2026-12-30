@@ -54,16 +54,18 @@ export interface Prefs extends Directory {
   chosen:string[]
   onlyChosen:boolean
   autoUpdate:boolean
+  autoNext:boolean
   streaming:Quality
 }
 export function preferences():Prefs{
-  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},uploadMarks:{},chosen:[],onlyChosen:false,autoUpdate:true,streaming:'high'}
+  const defaults:Prefs={age:0,links:{},selected:{},favorites:[],history:{},extras:{},added:[],edits:{},removed:[],references:{},uploadMarks:{},chosen:[],onlyChosen:false,autoUpdate:true,autoNext:false,streaming:'high'}
   try {
     const saved=JSON.parse(localStorage.getItem('zhiyu1')||'{}')
     // The obsolete download preference must not change playback defaults on upgrade.
     if(saved&&typeof saved==='object')delete saved.economy
     const prefs:Prefs={...defaults,...saved,...readDirectory(saved,channels,topicKeys),streaming:isQuality(saved?.streaming)?saved.streaming:'high'}
     prefs.autoUpdate=saved?.autoUpdate!==false
+    prefs.autoNext=saved?.autoNext===true
     const roots=[...channels,...prefs.added]
     prefs.links=validLinks(saved?.links,roots,peers,prefs.removed)
     prefs.selected=saved?.selected&&typeof saved.selected==='object'&&!Array.isArray(saved.selected)?saved.selected:{}

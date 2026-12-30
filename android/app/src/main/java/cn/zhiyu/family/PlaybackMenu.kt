@@ -22,6 +22,7 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
     private val gold=0xffffcd80.toInt()
     private val idle=0xff172231.toInt()
     private var dialog:Dialog?=null
+    val showing get()=dialog?.isShowing==true
     private fun dp(value:Int)=(host.resources.displayMetrics.density*value).toInt()
     private fun rounded(color:Int,selected:Boolean=false)=GradientDrawable().apply{
         cornerRadius=dp(10).toFloat()
@@ -55,7 +56,8 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
         button.contentDescription=if(busy||checking)button.text else "切换播放方式与画质，"+mode+"播放 "+pixels
     }
     fun dismiss(){dialog?.dismiss();dialog=null}
-    fun show(online:Boolean,quality:String,pixels:String,canOnline:Boolean,canOffline:Boolean,choices:JSONArray,exclusive:Boolean=false){
+    fun show(online:Boolean,quality:String,pixels:String,canOnline:Boolean,canOffline:Boolean,choices:JSONArray,exclusive:Boolean=false,
+             previous:Boolean=false,next:Boolean=false,deferQuality:Boolean=false){
         if(dialog?.isShowing==true||!button.isEnabled||host.isFinishing||host.isDestroyed)return
         val box=Dialog(host)
         dialog=box
@@ -88,8 +90,14 @@ internal class PlaybackMenu(private val host:Activity,private val select:(String
             list.addView(row,LinearLayout.LayoutParams(-1,dp(if(host.resources.configuration.screenHeightDp<360)42 else 48)))
             if(checked)chosen=row
         }
+        if(host.isTv()&&(previous||next)){
+            option("previous","上一集",false,previous)
+            option("next","下一集",false,next)
+        }
         option("offline","离线播放"+if(canOffline||!online)"" else "    暂无下载",!online,canOffline||!online)
-        if(!online||!canOnline||choices.length()==0){
+        if(deferQuality){
+            option("quality","选择在线画质    ›",false,true)
+        }else if(!online||!canOnline||choices.length()==0){
             val hint=if(!canOnline)"    无片源" else if(online)"    当前画质" else ""
             option(quality,"在线播放"+hint,online,canOnline)
         }else for(i in 0 until choices.length()){

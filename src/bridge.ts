@@ -29,7 +29,8 @@ window.zhiyuEvent=e=>window.dispatchEvent(new CustomEvent('native',{detail:e}))
 export const call:Call=(async (op:string,params?:any)=>{
   if(window.ZhiyuDesktop) return (window.ZhiyuDesktop.call as any)(op,params)
   if(!window.ZhiyuAndroid)throw Error('请通过知屿客户端打开')
-  const args=params?.media?{...params,media:androidMedia(params.media)}:params||{}
+  const args=params?.episode?.media?{...params,episode:{...params.episode,media:androidMedia(params.episode.media)}}:
+    params?.media?{...params,media:androidMedia(params.media)}:params||{}
   const id=String(++sequence)
   return new Promise((yes,no)=>{
     const timer=window.setTimeout(()=>{pending.delete(id); no(Error('操作超时，请重试'))},op==='choose'?300000:45000)

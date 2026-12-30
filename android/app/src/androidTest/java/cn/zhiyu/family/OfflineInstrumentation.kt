@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.view.KeyEvent
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -34,6 +35,7 @@ class OfflineInstrumentation:Instrumentation(){
     private var accountCheck=false
     private var castCheck=false
     private var rendererCheck=false
+    private var episodeCheck=false
     private val report=StringBuilder()
     private val provider="com.android.externalstorage.documents"
     private val docId="primary:Movies/ZhiyuQA"
@@ -43,6 +45,7 @@ class OfflineInstrumentation:Instrumentation(){
         accountCheck=args?.getString("accounts")=="isolated"
         castCheck=args?.getString("cast")=="isolated"
         rendererCheck=args?.getString("renderer")=="isolated"
+        episodeCheck=args?.getString("episodes")=="isolated"
         start()
     }
     private fun pass(test:String){
@@ -53,6 +56,11 @@ class OfflineInstrumentation:Instrumentation(){
         try{
             val app=targetContext
             check(android.os.Build.MODEL.contains("sdk",true)||android.os.Build.HARDWARE=="ranchu")
+            if(episodeCheck){
+                EpisodeChecks(this,::pass).run()
+                finish(Activity.RESULT_OK,Bundle().apply{putString("stream","\n"+report.toString()+"PASS suite\n")})
+                return
+            }
             if(rendererCheck)checkRendererLoss(app)
             val path="/upgcxcode/03/58/79425803/79425803_da3-1-192.mp4"
             val source=("https://upos-sz-mirrorhw.bilivideo.com"+path+"?a=1").toHttpUrl()
@@ -173,14 +181,15 @@ class OfflineInstrumentation:Instrumentation(){
     }
     // Exercise the real underlay/overlay and their task ownership. Supply
     // local HTML before navigation, with all network loads disabled.
-    private fun checkPanels(activity:android.app.Activity,home:android.webkit.WebView){
+    private fun checkPanels(activity:Activity,home:android.webkit.WebView,eval:(String)->String){
         val root=home.parent as android.view.ViewGroup
         val owner="MS4wLjABAAAALocalAutomaticTestProfile"
         val video="7234567890123456777"
         val group="7245567890123456777"
         var loads=0
         lateinit var current:android.webkit.WebView
-        val panel=OfficialPage(activity,home){web,url->
+        val fullEvents=java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        val panel=OfficialPage(activity,home,{fullEvents.offer(it)}){web,url->
             web.settings.blockNetworkLoads=true
             current=web
             loads++
@@ -194,10 +203,45 @@ class OfflineInstrumentation:Instrumentation(){
                     <a href="/video/$video">第1集 | 地理</a></li></ul></div></div>"""
                 url=="https://www.douyin.com/"->"""<body><div role="dialog"><b>扫码登录</b><h3>验证码登录</h3>
                     <canvas class="qrcode loading" height="152" width="152"></canvas><input></div></body>"""
+                url.startsWith("https://www.bilibili.com/video/")->"""<body style="margin:0">
+                    <header style="position:fixed;z-index:99;width:100%;height:45px">导航</header>
+                    <div style="transform:translateZ(0);overflow:hidden;opacity:.99;width:480px;height:270px">
+                    <div class="bpx-player-container" style="width:480px;height:270px"
+                        onclick="(this.requestFullscreen||this.webkitRequestFullscreen).call(this)">
+                    <div class="bpx-player-primary-area" style="display:flex;flex-direction:column">
+                    <div class="bpx-player-video-area"><div class="bpx-player-video-wrap"><video width="360" height="200"></video></div></div>
+                    <div class="bpx-player-sending-area" style="height:56px;background:white;position:relative">已关闭弹幕</div>
+                    </div></div></div>
+                    <script>
+                    const v=document.querySelector('video')
+                    Object.defineProperties(v,{videoWidth:{value:640},videoHeight:{value:360},
+                        duration:{value:240},currentTime:{value:35,writable:true},paused:{value:false,writable:true}})
+                    v.play=()=>{v.paused=false;return Promise.resolve()}
+                    v.pause=()=>{v.paused=true}
+                    </script>
+                    <aside style="position:fixed;right:0;top:0;width:30%;height:100%;z-index:101">侧栏</aside>"""
                 else->error("Unexpected navigation")
             }
             val base=if(url.endsWith("/collection/$group/1"))"https://www.douyin.com/video/$video" else url
-            web.loadDataWithBaseURL(base,"<!doctype html><meta charset=utf-8>"+html,"text/html","utf-8",base)
+            val document="<!doctype html><meta charset=utf-8>"+html
+            if(android.os.Build.VERSION.SDK_INT>=26){
+                // Old WebViews report data: to the navigation guard for loadDataWithBaseURL.
+                // Serve the fixture as a real top-level document on this disconnected AVD.
+                val client=web.webViewClient
+                web.webViewClient=object:android.webkit.WebViewClient(){
+                    override fun shouldInterceptRequest(v:android.webkit.WebView,r:android.webkit.WebResourceRequest):android.webkit.WebResourceResponse{
+                        val body=if(r.isForMainFrame&&r.url.toString()==base)document else ""
+                        return android.webkit.WebResourceResponse("text/html","utf-8",body.byteInputStream())
+                    }
+                    override fun onPageStarted(v:android.webkit.WebView,u:String,icon:android.graphics.Bitmap?)=client.onPageStarted(v,u,icon)
+                    override fun onPageCommitVisible(v:android.webkit.WebView,u:String)=client.onPageCommitVisible(v,u)
+                    override fun onPageFinished(v:android.webkit.WebView,u:String)=client.onPageFinished(v,u)
+                    override fun doUpdateVisitedHistory(v:android.webkit.WebView,u:String,refresh:Boolean)=client.doUpdateVisitedHistory(v,u,refresh)
+                    override fun shouldOverrideUrlLoading(v:android.webkit.WebView,r:android.webkit.WebResourceRequest)=client.shouldOverrideUrlLoading(v,r)
+                    override fun onReceivedError(v:android.webkit.WebView,r:android.webkit.WebResourceRequest,e:android.webkit.WebResourceError)=client.onReceivedError(v,r,e)
+                }
+                web.loadUrl(base)
+            }else web.loadDataWithBaseURL(base,document,"text/html","utf-8",base)
         }
         fun receive(block:((JSONObject)->Unit)->Unit):JSONObject{
             val latch=CountDownLatch(1)
@@ -255,7 +299,196 @@ class OfflineInstrumentation:Instrumentation(){
             check(receive{panel.act(login.put("action","inspect"),it)}.getString("state")=="scan")
             check(loads==3){"Unexpected reload"}
             pass("Android hidden catalogue, album redirect, rejected linked album, foreground priority and login resize without reload")
+            runOnMainSync{check(runCatching{panel.act(login.put("top",0).put("action","resize")){}}.isFailure)}
+            val clip=JSONObject().put("site","bili").put("video",bvid).put("top",.14)
+            runOnMainSync{panel.openPlatform(clip)}
+            fun act(name:String)=receive{panel.act(clip.put("action",name),it)}
+            fun surface()=receive{reply->
+                current.evaluateJavascript("""(()=>{
+                    const box=document.querySelector('.bpx-player-video-area')
+                    if(!box||!box.querySelector('video'))return {clear:false}
+                    const hit=(x,y)=>document.elementFromPoint(innerWidth*x,innerHeight*y)
+                    const rect=document.querySelector('video').getBoundingClientRect()
+                    return {path:location.pathname,top:(hit(.5,.02)||{}).tagName,side:(hit(.9,.65)||{}).tagName,
+                        clear:[.03,.5,.94].every(x=>[1/innerHeight,.02,.45,.92].every(y=>box.contains(hit(x,y)))),
+                        sender:document.querySelector('.bpx-player-sending-area').offsetHeight,
+                        height:rect.height,y:rect.top,screen:innerHeight,
+                        width:innerWidth,native:!!(document.fullscreenElement||document.webkitFullscreenElement)}
+                })()"""){reply(if(it==null||it=="null")JSONObject().put("clear",false) else JSONObject(it))}
+            }
+            fun tap(x:Float,y:Float){
+                val width=surface().getInt("width")
+                runOnMainSync{
+                    val start=SystemClock.uptimeMillis()
+                    val factor=current.width.toFloat()/width
+                    for(action in listOf(android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP)){
+                        val event=android.view.MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,x*factor,y*factor,0)
+                        try{current.dispatchTouchEvent(event)}finally{event.recycle()}
+                    }
+                }
+            }
+            check(ready(true){act("inspect")}.getString("state")=="watch")
+            check(surface().getString("side")=="ASIDE")
+            check(act("expand").optBoolean("expanded")){"The video did not fill the WebView"}
+            act("resize")
+            val overlay=surface()
+            check(overlay.getInt("sender")==0&&overlay.getDouble("y")<0&&overlay.getBoolean("clear")){overlay.toString()}
+            clip.put("top",0)
+            act("resize")
+            waitForIdleSync()
+            runOnMainSync{check((current.layoutParams as android.widget.FrameLayout.LayoutParams).topMargin==home.paddingTop)}
+            val clean=surface()
+            check(act("inspect").optBoolean("expanded")&&clean.getBoolean("clear")&&clean.getInt("sender")==0)
+            check(kotlin.math.abs(clean.getDouble("height")-overlay.getDouble("height"))<4){""+clean+" vs "+overlay}
+            tap(180f,12f)
+            val deadline=SystemClock.elapsedRealtime()+3000
+            while(!act("inspect").optBoolean("activity")){
+                check(SystemClock.elapsedRealtime()<deadline){"No top tap"}
+                SystemClock.sleep(100)
+            }
+            check(!act("inspect").optBoolean("activity")&&fullEvents.isEmpty())
+            pass("Top touch wakes once without clicking the page, composer hidden and video height stable")
+            act("restore")
+            check(!act("inspect").optBoolean("expanded")&&loads==4)
+            val original=surface()
+            check(original.getString("top")=="HEADER"&&original.getString("side")=="ASIDE"&&original.getInt("sender")==56)
+            pass("Official player fill, foreground hit tests, restore, no reload and login size isolation")
+            // A real WebView gesture is required for the site's own Fullscreen API.
+            tap(180f,120f)
+            check(fullEvents.poll(5,TimeUnit.SECONDS)==true){"Missing native fullscreen surface"}
+            waitForIdleSync()
+            runOnMainSync{
+                check(panel.inNativeFullscreen()&&root.indexOfChild(current)<root.childCount-1)
+                check(panel.exitNativeFullscreen())
+            }
+            check(fullEvents.poll(5,TimeUnit.SECONDS)==false)
+            waitForIdleSync()
+            val until=SystemClock.elapsedRealtime()+4000
+            while(surface().getBoolean("native")){
+                check(SystemClock.elapsedRealtime()<until){"Native page did not exit fullscreen"}
+                SystemClock.sleep(90)
+            }
+            runOnMainSync{check(!panel.inNativeFullscreen()&&root.indexOfChild(current)==root.childCount-1&&loads==4)}
+            pass("Bilibili native WebView fullscreen by touch and return to the same page")
+            if(activity.isTv()){
+                runOnMainSync{panel.close()}
+                checkRemote(activity,panel,eval,{act("inspect")},{surface()}){id->
+                    var loaded=false
+                    runOnMainSync{loaded=current.url=="https://www.bilibili.com/video/$id/"&&current.progress==100}
+                    loaded
+                }
+            }
         }finally{runOnMainSync{panel.close()}}
+    }
+
+    // The app, remote dispatch and both WebViews stay real. Only the provider
+    // navigation is replaced with the disconnected fixture above.
+    private fun checkRemote(activity:Activity,panel:OfficialPage,eval:(String)->String,
+                            inspect:()->JSONObject,surface:()->JSONObject,loaded:(String)->Boolean){
+        val field=MainActivity::class.java.getDeclaredField("official").apply{isAccessible=true}
+        var previous:OfficialPage?=null
+        fun until(label:String,condition:()->Boolean){
+            val deadline=SystemClock.elapsedRealtime()+8000
+            while(!condition()){
+                check(SystemClock.elapsedRealtime()<deadline){
+                    label+" "+eval("""[document.activeElement.dataset.key,(document.querySelector('.portal-bar')||{}).className,
+                        (document.querySelector('.portal-copy small')||{}).textContent]""")
+                }
+                SystemClock.sleep(90)
+            }
+        }
+        fun click(key:String){
+            val selector="document.querySelector('[data-key=$key]')"
+            until("Missing "+key){eval("!!$selector")=="true"}
+            eval("$selector.click()")
+        }
+        fun press(code:Int)=sendKeyDownUpSync(code)
+        fun focus(key:String)=until("Focus "+key){eval("document.activeElement.dataset.key==='$key'")=="true"}
+        fun hidden(id:String="BV1SU4y1A7wX")=until("Fullscreen with no bars on "+id){
+            // Never issue evaluateJavascript on the old WebView as it is being
+            // destroyed during a switch. Its callback may never be delivered.
+            loaded(id)&&eval("!!document.querySelector('.portal-bar.quiet [aria-label=退出全屏]')")=="true"&&
+                inspect().optBoolean("expanded")&&surface().let{
+                    it.optString("path")=="/video/$id/"&&it.getBoolean("clear")&&it.getInt("sender")==0
+                }
+        }
+        runOnMainSync{
+            previous=field.get(activity) as OfficialPage?
+            check(previous?.hasVideo()!=true)
+            field.set(activity,panel)
+        }
+        try{
+            click("nav-explore");click("grid-planet");click("info-BV1SU4y1A7wX")
+            // Permit entering the mocked page on the disconnected test device.
+            eval("void Object.defineProperty(navigator,'onLine',{value:true,configurable:true})")
+            click("info-platform")
+            until("First video"){eval("!!document.querySelector('.portal-copy small')&&document.querySelector('.portal-copy small').textContent.includes('640 × 360')")=="true"}
+            focus("portal-back")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT);focus("site-fullscreen")
+            press(KeyEvent.KEYCODE_DPAD_CENTER);hidden()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            until("Remote pause"){inspect().optBoolean("paused")}
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            until("Forward 10 s"){inspect().optInt("position")==45}
+            press(KeyEvent.KEYCODE_DPAD_LEFT)
+            until("Rewind 10 s"){inspect().optInt("position")==35}
+            press(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            until("Remote play"){!inspect().getBoolean("paused")}
+            hidden()
+            press(KeyEvent.KEYCODE_MENU);focus("site-pause")
+            press(KeyEvent.KEYCODE_DPAD_DOWN);hidden()
+            press(KeyEvent.KEYCODE_DPAD_UP);focus("site-pause")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT);press(KeyEvent.KEYCODE_DPAD_RIGHT);focus("site-next")
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            until("Next episode"){eval("!document.querySelector('[data-key=site-previous]').disabled")=="true"}
+            hidden("BV1W2SszQE7y")
+            press(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            until("Previous episode"){eval("document.querySelector('[data-key=site-previous]').disabled")=="true"}
+            hidden()
+            press(KeyEvent.KEYCODE_BACK)
+            focus("site-fullscreen")
+            until("Back restores the page"){surface().optInt("sender")==56}
+            press(KeyEvent.KEYCODE_BACK)
+            until("Back closes the player"){eval("!document.querySelector('.site-video')")=="true"}
+            pass("TV remote via Android D-pad, OK, media keys, Menu, overlay focus, next and previous, two-step Back")
+        }finally{
+            eval("delete navigator.onLine")
+            runOnMainSync{field.set(activity,previous)}
+        }
+    }
+
+    private fun checkEpisodeMenu(activity:Activity){
+        val selected=java.util.concurrent.LinkedBlockingQueue<String>()
+        lateinit var menu:PlaybackMenu
+        fun show(previous:Boolean,next:Boolean){
+            runOnMainSync{
+                menu=PlaybackMenu(activity){name,_->selected.offer(name)}
+                menu.show(true,"high","1920 × 1080",true,false,JSONArray(),previous=previous,next=next,deferQuality=true)
+            }
+            waitForIdleSync()
+            val deadline=SystemClock.elapsedRealtime()+5000
+            while(true){
+                val root=uiAutomation.rootInActiveWindow
+                val a=root?.findAccessibilityNodeInfosByText("上一集")?.firstOrNull()
+                val b=root?.findAccessibilityNodeInfosByText("下一集")?.firstOrNull()
+                if(a!=null&&b!=null){
+                    check(a.isEnabled==previous&&b.isEnabled==next)
+                    break
+                }
+                check(SystemClock.elapsedRealtime()<deadline){"Missing TV episode options"}
+                SystemClock.sleep(80)
+            }
+        }
+        try{
+            for(first in listOf(true,false)){
+                show(!first,first)
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+                check(selected.poll(3,TimeUnit.SECONDS)==if(first)"next" else "previous"){"TV remote did not select the available episode"}
+                waitForIdleSync()
+            }
+            pass("TV remote episode selection, disabled ends and deferred quality menu")
+        }finally{runOnMainSync{menu.dismiss()}}
     }
 
     private fun checkHome(ctx:Context){
@@ -274,8 +507,8 @@ class OfflineInstrumentation:Instrumentation(){
                 val deadline=SystemClock.elapsedRealtime()+18_000
                 while(eval("!!document.querySelector('$selector')")!="true"){
                     check(SystemClock.elapsedRealtime()<deadline){
-                        val diagnostic=eval("""[document.readyState,document.querySelector('.nav [aria-current]')?.dataset.key,
-                            document.querySelector('.home-first .card')?.dataset.key,Object.keys(JSON.parse(localStorage.zhiyu1||'{}').history||{}).length]""")
+                        val diagnostic=eval("""[document.readyState,!!document.querySelector('.nav [aria-current]'),
+                            !!document.querySelector('.home-first .card'),Object.keys(JSON.parse(localStorage.zhiyu1||'{}').history||{}).length]""")
                         "Did not render $selector after $diagnostic"
                     }
                     SystemClock.sleep(180)
@@ -283,7 +516,7 @@ class OfflineInstrumentation:Instrumentation(){
                 SystemClock.sleep(450)
             }
             ready(".home-first .card")
-            checkPanels(activity,browser)
+            if(ctx.isTv())checkEpisodeMenu(activity)
             if(android.os.Build.VERSION.SDK_INT>=35&&!ctx.isTv()){
                 lateinit var actual:List<Int>
                 lateinit var expected:List<Int>
@@ -355,8 +588,9 @@ class OfflineInstrumentation:Instrumentation(){
                 eval("""(()=>{
                     const prefs=JSON.parse(localStorage.zhiyu1)
                     prefs.favorites=[];prefs.autoUpdate=false
-                    prefs.history=Object.fromEntries(['BV1fAUYzFEbm','7391638257118891298','BV1ZpkfzDEwo'].map((id,i)=>
-                        [id,{time:100-i,pos:20,duration:250}]))
+                    prefs.history={}
+                    const ids=['BV1fAUYzFEbm','7391638257118891298','BV1ZpkfzDEwo']
+                    ids.forEach((id,i)=>{prefs.history[id]={time:100-i,pos:20,duration:250}})
                     localStorage.zhiyu1=JSON.stringify(prefs)
                 })()""")
                 check(eval("!!JSON.parse(localStorage.zhiyu1).history.BV1fAUYzFEbm")=="true")
@@ -398,6 +632,7 @@ class OfflineInstrumentation:Instrumentation(){
                 ready(".grid .card")
                 check(eval(even+"('.grid')")=="true"){"Saved cards not aligned"}
                 pass("WebView equal covers across resume, browse, saved and aligned empty buttons")
+                checkPanels(activity,browser,::eval)
             }finally{
                 eval("localStorage.zhiyu1=sessionStorage.beforeLayout;sessionStorage.removeItem('beforeLayout')")
             }
@@ -417,7 +652,7 @@ class OfflineInstrumentation:Instrumentation(){
             $reader
             const state=()=>ZhiyuSite.inspect({site:'douyin',action:'inspect'}).state
             const tab=action=>ZhiyuSite.inspect({site:'douyin',action})
-            const results=[state(),tab('inspect').tabs?.sms,tab('passwordTab').selected,window.mode,
+            const results=[state(),(tab('inspect').tabs||{}).sms,tab('passwordTab').selected,window.mode,
                 tab('smsTab').selected,window.mode,!!window.sent]
             document.querySelector('aside').remove()
             results.push(state())
@@ -485,8 +720,8 @@ class OfflineInstrumentation:Instrumentation(){
             const a=ZhiyuRead.readCollections({...ref,advance:false})
             const wrong=ZhiyuRead.readCollections({...ref,profile:ref.profile+'wrong'})
             document.title='安全验证'
-            return [page.status,page.canCollect,page.total,page.rows.length,opened,a.status,a.collections[0]?.count,
-              a.collections[0]?.id==='$album',wrong.status,ZhiyuRead.readCollections(ref).status]
+            return [page.status,page.canCollect,page.total,page.rows.length,opened,a.status,(a.collections[0]||{}).count,
+              (a.collections[0]||{}).id==='$album',wrong.status,ZhiyuRead.readCollections(ref).status]
         })()""")
         check(states=="""["limited",true,70,21,"waiting","ok",8,true,"unrelated","blocked"]"""){"Unexpected profile signals $states"}
         val rows="""<!doctype html><meta charset=utf-8><div data-e2e="related-video"><div data-e2e="user-info"><a href="/user/$owner">课堂</a></div>
@@ -496,7 +731,7 @@ class OfflineInstrumentation:Instrumentation(){
             $reader
             const ref={album:'$album',title:'科学课',profile:'$owner'}
             const a=ZhiyuRead.readSeries(ref)
-            return [a.status,a.rows.length,a.rows[0]?.number,ZhiyuRead.readSeries({...ref,title:'其它课'}).status,
+            return [a.status,a.rows.length,(a.rows[0]||{}).number,ZhiyuRead.readSeries({...ref,title:'其它课'}).status,
                 ZhiyuRead.readSeries({...ref,profile:ref.profile+'other'}).status]
         })()""")
         check(checks=="""["ok",1,1,"unrelated","unrelated"]"""){"Unexpected public album $checks"}

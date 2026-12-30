@@ -15,8 +15,11 @@ import kotlin.math.ceil
 // video can be the top-level document. The reader returns publicly displayed cards.
 @Suppress("DEPRECATION")
 class OfficialPage(private val activity:Activity, private val home:WebView,
+    private val fullscreenChanged:(Boolean)->Unit={},
     private val navigate:(WebView,String)->Unit={page,url->page.loadUrl(url)}) {
     private var view:WebView?=null
+    private var customView:View?=null
+    private var customExit:WebChromeClient.CustomViewCallback?=null
     // A positive task belongs to one background catalogue request. Its
     // cleanup must never close a newer task or a foreground login/player.
     private var task=0L
@@ -106,9 +109,21 @@ class OfficialPage(private val activity:Activity, private val home:WebView,
         }
         show(args,url,id,post,album,null,1,connected)
     }
-    private fun bounds(args:JSONObject):FrameLayout.LayoutParams{
-        val top=args.optDouble("top",0.0)
-        requireUser(top>0&&top<=.8,"请收起键盘或调整窗口大小")
+    fun hasVideo()=portal!=null && view!=null && video.isNotEmpty()
+    fun inNativeFullscreen()=customView!=null
+    fun exitNativeFullscreen()=removeFullscreen(true)
+    private fun removeFullscreen(requestExit:Boolean):Boolean{
+        val shown=customView?:return false
+        val callback=customExit
+        customView=null;customExit=null
+        (shown.parent as? ViewGroup)?.removeView(shown)
+        if(requestExit)callback?.onCustomViewHidden()
+        fullscreenChanged(false)
+        return true
+    }
+    private fun bounds(args:JSONObject,resizing:Boolean=false):FrameLayout.LayoutParams{
+        val top=args.optDouble("top",Double.NaN)
+        requireUser(top>0&&top<=.8||resizing&&top==0.0&&hasVideo(),"请收起键盘或调整窗口大小")
         return FrameLayout.LayoutParams(-1,-1).apply{
             topMargin=home.paddingTop+ceil(top*(home.height-home.paddingTop-home.paddingBottom)).toInt()
             bottomMargin=home.paddingBottom
@@ -165,6 +180,26 @@ class OfficialPage(private val activity:Activity, private val home:WebView,
             page.setInitialScale(fit.coerceIn(25,400))
         }
         page.setDownloadListener{_,_,_,_,_->}
+        // Only a foreground Bilibili video may replace the page with Chromium's
+        // fullscreen surface. Sign-in and hidden catalogue views keep their defaults.
+        if(site=="bili"&&post.isNotEmpty()){
+            page.webChromeClient=object:WebChromeClient(){
+                override fun onShowCustomView(surface:View,callback:CustomViewCallback){
+                    if(page!==view||!ready||failed||!page.isShown||inNativeFullscreen()||
+                        activity.isFinishing||activity.isDestroyed||!accepts(Uri.parse(page.url?:""))){
+                        callback.onCustomViewHidden()
+                        return
+                    }
+                    customView=surface;customExit=callback
+                    fullscreenChanged(true)
+                    activity.addContentView(surface,FrameLayout.LayoutParams(-1,-1))
+                    surface.requestFocus()
+                }
+                override fun onHideCustomView(){
+                    if(page===view)removeFullscreen(false)
+                }
+            }
+        }
         page.webViewClient=object:WebViewClient(){
             private var lastRestore=0L
             override fun shouldInterceptRequest(v:WebView,r:WebResourceRequest):WebResourceResponse?{
@@ -180,6 +215,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView,
             // still runs in the initial empty document. Wait for the new document.
             override fun onPageStarted(v:WebView,url:String,icon:android.graphics.Bitmap?){
                 if(v!==view)return
+                exitNativeFullscreen()
                 ready=false
                 if(accepts(Uri.parse(url)))failed=false
             }
@@ -252,16 +288,19 @@ class OfficialPage(private val activity:Activity, private val home:WebView,
         requireUser(site==args.optString("site"),"页面已改变")
         val action=args.optString("action")
         if(action=="resize"){
-            page.layoutParams=bounds(args)
-            reply(JSONObject().put("state","loading"))
-            return
+            page.layoutParams=bounds(args,true)
+            if(!hasVideo()||site!="bili"){
+                reply(JSONObject().put("state","loading"))
+                return
+            }
         }
         if(action=="show")page.visibility=View.VISIBLE
-        if(action=="hide")page.visibility=View.INVISIBLE
+        if(action=="hide"){exitNativeFullscreen();page.visibility=View.INVISIBLE}
         if(rateLimited){reply(JSONObject().put("state","rateLimited"));return}
         val waiting=JSONObject().put("state",if(failed)"unavailable" else "loading")
         if(failed||!ready||!accepts(Uri.parse(page.url?:""))){reply(waiting);return}
         val data=JSONObject().put("site",site).put("video",video).put("page",pageNumber).put("action",action).put("touch",true)
+        if(action=="resize")data.put("inset",args.getDouble("top"))
         if(action=="seek")data.put("position",args.optDouble("position",0.0))
         val code="(()=>{if(location.protocol!=='https:'||!document.body)return {state:'loading'};"+player+"\nreturn ZhiyuSite.inspect("+data+")})()"
         page.evaluateJavascript(code){raw->
@@ -301,6 +340,7 @@ class OfficialPage(private val activity:Activity, private val home:WebView,
     }
     fun close(){
         val p=view?:return
+        exitNativeFullscreen()
         val background=task>0
         task=0L
         if(linked&&!background)runCatching{PlatformAccounts.flush(portal?:"douyin")}

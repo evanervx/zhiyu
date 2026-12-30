@@ -116,7 +116,8 @@ namespace Zhiyu {
             browser.KeyDown+=(s,e)=>{
                 if(e.KeyCode==Keys.Escape || e.KeyCode==Keys.BrowserBack) {
                     e.Handled=true;
-                    BeginInvoke((Action)UserClosed);
+                    if(page!=null && page.mode=="video")Reply(new{back=page.seq});
+                    else BeginInvoke((Action)UserClosed);
                 }
             };
             browser.Resize+=(s,e)=>Fit();
@@ -442,7 +443,7 @@ namespace Zhiyu {
                 var args=new{site="douyin",profile=page.profile,pictures=true,advance=arg.advance,video=page.video,title=page.series};
                 js=Reader("author-reader.js")+"\nreturn ZhiyuRead."+op+"("+json.Serialize(args)+")";
             }else{
-                if(arg.action==null || !Regex.IsMatch(arg.action,@"\A(?:inspect|best|toggle|forward|rewind|seek|hide)\z") ||
+                if(arg.action==null || !Regex.IsMatch(arg.action,@"\A(?:inspect|best|toggle|forward|rewind|seek|hide|expand|restore)\z") ||
                    double.IsNaN(arg.position)||double.IsInfinity(arg.position))throw new InvalidDataException();
                 var args=new{site="douyin",video=page.video,action=arg.action,position=arg.position};
                 js=Reader("platform-page.js")+"\nreturn ZhiyuSite.inspect("+json.Serialize(args)+")";
@@ -463,7 +464,7 @@ namespace Zhiyu {
                 case "action":
                     if(page==null || page.mode=="profile")throw new InvalidOperationException();
                     if(arg.action=="resize"){
-                        if(!ValidTop(arg.top))throw new InvalidDataException();
+                        if(!ValidTop(arg.top) && !(page.mode=="video" && arg.top==0))throw new InvalidDataException();
                         page.top=arg.top;Align();return null;
                     }
                     if(arg.action=="show"){

@@ -91,7 +91,10 @@ export interface Media {
   rendition?: string
   segments?: {url: string; time: number}[]
 }
+export type EpisodeStep='previous'|'next'
+export type EpisodeSteps={previous?:string;next?:string;autoNext:boolean}
 export interface PlayerRequest {
+  steps?:EpisodeSteps
   id: string
   title: string
   position: number
@@ -115,8 +118,10 @@ export interface ProfileCards {
 export type AccountSite='bili'|'douyin'
 export type AccountState='guest'|'local'|'verified'|'expired'|'unknown'
 export type PlatformRequest={site:AccountSite;top:number;video?:string;page?:number}
-export type SiteAction='inspect'|'resize'|'login'|'smsTab'|'passwordTab'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'
-export type PlatformFrame={editing?:boolean;qrPending?:boolean;qrFailed?:boolean;state:'loading'|'login'|'scan'|'confirm'|'receiving'|'cancelled'|'smsRequired'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';manualWindow?:boolean;alternatives?:boolean;qrLimited?:boolean;checkLimited?:boolean;tabs?:{sms:boolean;password:boolean};selected?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'}
+export type SiteAction='inspect'|'resize'|'login'|'smsTab'|'passwordTab'|'best'|'toggle'|'forward'|'rewind'|'seek'|'show'|'hide'|'expand'|'restore'
+export type PlatformFrame={editing?:boolean;qrPending?:boolean;qrFailed?:boolean;state:'loading'|'login'|'scan'|'confirm'|'receiving'|'cancelled'|'smsRequired'|'form'|'rateLimited'|'qrExpired'|'verify'|'watch'|'unavailable';manualWindow?:boolean;alternatives?:boolean;qrLimited?:boolean;checkLimited?:boolean;tabs?:{sms:boolean;password:boolean};selected?:boolean;paused?:boolean;position?:number;duration?:number;width?:number;height?:number;published?:number;loginRequired?:boolean;quality?:'requested'|'locked'|'current'|'unknown'
+  expanded?:boolean;activity?:boolean;ended?:boolean
+}
 export interface Calls {
   openPlatform: [PlatformRequest,void]
   platformAction: [{site:AccountSite;action:SiteAction;position?:number;top?:number},PlatformFrame]
@@ -138,7 +143,7 @@ export interface Calls {
   sample: [{id:string;url:string},string]
   douyinRange: [{id:string;url:string;start:number},DouyinRange|null]
   biliHeader: [{id:string;url:string;end:number},{header:string;total:number}]
-  switchSource: [{request:number; id:string; media?:Media; choices?:Choice[]; queued?:boolean; error?:string},void]
+  switchSource: [{request:number; id:string; media?:Media; episode?:PlayerRequest; choices?:Choice[]; queued?:boolean; error?:string},void]
   play: [PlayerRequest, {src?: string; kind?: Kind}]
   download: [{id:string; media: Media; volume: string; request?:number}, void]
   pause: [{id: string}, void]
@@ -147,5 +152,5 @@ export interface Calls {
   closePlayer: [undefined, void]
   exit: [undefined, void]
 }
-export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'|'choices'|'playerDownload'; variants?:Variant[]; pixels?:string; request?:number; mode?:PlayMode; quality?:Quality; selected?:boolean; id?:string; pos?:number; duration?:number; message?:string}
+export interface NativeEvent {type:'progress'|'error'|'back'|'focus'|'ended'|'playing'|'source'|'choices'|'playerDownload'|'episode'|'episodeChanged'; step?:EpisodeStep; variants?:Variant[]; pixels?:string; request?:number; mode?:PlayMode; quality?:Quality; selected?:boolean; id?:string; pos?:number; duration?:number; message?:string}
 export type Call = <K extends keyof Calls>(method: K, ...args: Calls[K][0] extends undefined ? [] : [Calls[K][0]]) => Promise<Calls[K][1]>

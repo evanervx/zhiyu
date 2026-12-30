@@ -237,8 +237,8 @@ function ScanLine({task}:{task:UploadDisplay}){
   </div>
 }
 export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo,switchSite,favorite,toggle,play,download,details,fill,extras,refresh,addLink,jobs,history,choose,chosen,ageAllowed}:{
-  c:Channel;e?:Episode;episodes:Episode[];reference?:number;updating?:UploadDisplay;automatic:string;autoInfo:boolean;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode)=>void
-  download:(ep:Episode)=>void;details:(ep:Episode)=>void;fill:(rows:Episode[])=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
+  c:Channel;e?:Episode;episodes:Episode[];reference?:number;updating?:UploadDisplay;automatic:string;autoInfo:boolean;switchSite:Action;favorite:boolean;toggle:Action;play:(ep:Episode,shown:Episode[])=>void
+  download:(ep:Episode)=>void;details:(ep:Episode,shown:Episode[])=>void;fill:(rows:Episode[])=>void;extras:number;refresh:(album?:Episode)=>void;addLink:Action;jobs:Record<string,Job>
   history:Record<string,Progress>;choose:Action;chosen:boolean;ageAllowed:boolean
 }){
   const size=20
@@ -345,7 +345,7 @@ export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo
         <p className="intro">{c.desc}</p>
         {e&&ageAllowed?<><div className="now"><AvailabilityLabel ep={e} local={job?.state==='done'}/>{prog?'上次看到 '+formatTime(prog.pos):'当前选集'}<span>{e.title}</span></div>
         <div className="hero-actions">
-          <PlayButton pos={prog?.pos} play={()=>play(e)} offline={job?.state==='done'}/>
+          <PlayButton pos={prog?.pos} play={()=>play(e,filtered?shown:episodes)} offline={job?.state==='done'}/>
           {(state==='available'||job)&&<button className="action glass" data-key="detail-download" title={downloadAction(job)} aria-label={downloadAction(job)} onClick={()=>download(e)}>
             <StatusIcon job={job}/>{jobLabel(job)}{job?.state==='running'&&transferPercent(job)!==undefined?' '+transferPercent(job)+'%':''}
           </button>}
@@ -401,7 +401,7 @@ export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo
         {pageRows.map((ep,i)=>{
           const j=jobs[ep.id], progress=history[ep.id]
           return <div className={'ep '+(ep.id===e.id?'current':'')} key={ep.id}>
-            <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep)}>
+            <button className="ep-main" data-key={'episode-'+ep.id} onClick={()=>play(ep,shown)}>
               <EpisodePic ep={ep} c={c}/>
               <div><small><AvailabilityLabel ep={ep} local={j?.state==='done'}/>{ep.collaborator?'合作投稿':!c.owner&&episodes.indexOf(ep)<extras?'新添加':twoDigits(batch*size+i+1)}{partLabel(c,ep)}{j?.state==='done'&&' · 已下载'}{progress&&' · 看到 '+formatTime(progress.pos)}</small><b>{ep.title}</b><VideoLine ep={ep}/>
                 {j&&j.state!=='done'?<Transfer job={j}/>:!j&&progress&&<div className="progress" aria-label="观看进度"><i style={{width:100*progress.pos/progress.duration+'%'}}/></div>}
@@ -409,7 +409,7 @@ export function Info({c,e:initial,episodes,reference,updating,automatic,autoInfo
             </button>
             <div className="ep-tools">
               {(statusFor(ep)==='available'||j)&&<button className={'round '+(j?.state==='done'?'gold':'')} aria-label={downloadAction(j)+' '+ep.title} title={downloadAction(j)} data-key={'get-'+ep.id} onClick={()=>download(ep)}><StatusIcon job={j}/></button>}
-              <button className="round" title="节目资料" data-key={'info-'+ep.id} aria-label={'节目资料 '+ep.title} onClick={()=>details(ep)}><Ellipsis/></button>
+              <button className="round" title="节目资料" data-key={'info-'+ep.id} aria-label={'节目资料 '+ep.title} onClick={()=>details(ep,shown)}><Ellipsis/></button>
             </div>
           </div>
         })}

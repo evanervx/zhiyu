@@ -81,6 +81,7 @@ function start():Host{
       if(fixture&&m.snapshot===true){console.log('QA frame '+JSON.stringify(m));return}
       if(m.ready===false)return failed()
       if(m.ready===true){clearTimeout(timer);readyOK();return}
+      if(m.back){if(active?.id===m.back&&isEdgeVideo())main().webContents.send('source-back');return}
       if(m.closed){if(active?.id===m.closed)back();return}
       const request=requests.get(m.seq)
       if(!request)return
@@ -126,6 +127,7 @@ export async function edgeLevels(p:Calls['douyinLevels'][0]){
   return !loggingOut&&generation===epoch&&!active?result:[]
 }
 export function isEdge(){return !!active}
+export function isEdgeVideo(){return active?.mode==='video'}
 export function edgeTask(){return active?.task}
 export function closeEdge(){
   if(!active)return
@@ -181,8 +183,9 @@ export async function edgeAction(args:Calls['platformAction'][0]):Promise<Platfo
   const current=active
   if(args.site!=='douyin'||!current||current.mode==='profile')throw gone()
   const {action,position,top}=args
-  if(!['inspect','show','hide','resize','login','best','toggle','forward','rewind','seek'].includes(action)||
-     position!==undefined&&!Number.isFinite(position)||action==='resize'&&!(top&&top>0&&top<=.8))throw gone()
+  if(!['inspect','show','hide','resize','login','best','toggle','forward','rewind','seek','expand','restore'].includes(action)||
+     (action==='expand'||action==='restore')&&current.mode!=='video'||
+     position!==undefined&&!Number.isFinite(position)||action==='resize'&&!(top===0&&current.mode==='video'||top&&top>0&&top<=.8))throw gone()
   const data=await send({op:'action',action,position,top})
   if(active!==current||!data||typeof data!=='object')return {state:'loading'}
   const r=data as PlatformFrame
@@ -190,6 +193,7 @@ export async function edgeAction(args:Calls['platformAction'][0]):Promise<Platfo
   const f:PlatformFrame={state:r.state==='watch'?'watch':r.state==='verify'?'verify':r.state==='unavailable'?'unavailable':'loading'}
   for(const k of ['width','height','position','duration','published'] as const)if(typeof r[k]==='number'&&Number.isFinite(r[k])&&r[k]>=0)f[k]=r[k]
   if(typeof r.paused==='boolean')f.paused=r.paused
+  for(const k of ['expanded','activity','ended'] as const)if(typeof r[k]==='boolean')f[k]=r[k]
   if(typeof r.loginRequired==='boolean')f.loginRequired=r.loginRequired
   if(r.quality==='requested'||r.quality==='current'||r.quality==='locked'||r.quality==='unknown')f.quality=r.quality
   return f

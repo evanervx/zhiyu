@@ -24,7 +24,7 @@ body:
     attributes:
       label: "设备型号、系统版本、知屿版本"
       description: "若启动页显示 WebView 版本和 W01 至 W06 之类的编号，也请一起填写。查不到的部分可以写未知。"
-      placeholder: "例如某品牌电视，安卓 9，知屿电视版 0.3.15，WebView 66"
+      placeholder: "例如某品牌电视，安卓 9，知屿电视版 0.3.18，WebView 66"
     validations:
       required: true
   - type: textarea

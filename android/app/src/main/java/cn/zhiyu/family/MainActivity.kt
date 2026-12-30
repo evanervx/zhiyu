@@ -61,7 +61,17 @@ class MainActivity:Activity(){
             notifyCast()
         }
     }
-    private val pageMethods=setOf("openProfile","readProfile","closeProfile","closeSync","openPlatform","platformAction")
+    private val pageMethods=setOf("openProfile","readProfile","closeProfile","closeSync","openPlatform","platformAction","playerFullscreen")
+    private var fullVideo=false
+    private var previousUi=0
+    private fun videoFullscreen(full:Boolean){
+        if(full==fullVideo)return
+        if(full)previousUi=window.decorView.systemUiVisibility
+        fullVideo=full
+        if(!full)window.decorView.systemUiVisibility=previousUi
+        display()
+        window.decorView.requestApplyInsets()
+    }
     private val home by lazy { "https://"+origin+"/index.html" }
     private fun runJS(script:String){
         if(::web.isInitialized&&!rendererGone&&!isDestroyed)web.post{
@@ -76,7 +86,7 @@ class MainActivity:Activity(){
         runJS("window.zhiyuResult&&window.zhiyuResult("+JSONObject.quote(id)+","+ok+","+data+")")
     }
     private fun display(){
-        if(isTv()){
+        if(isTv()||fullVideo){
             window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
@@ -226,17 +236,32 @@ class MainActivity:Activity(){
     @Volatile private var activeId:String?=null
     @Volatile private var sourceNumber=0
     @Volatile private var downloadRequest=0
+    private var nextEpisode:String?=null
     private var playerReply:ResultReceiver?=null
     private val sourceResolver=object:ResultReceiver(Handler(Looper.getMainLooper())){
         override fun onReceiveResult(resultCode:Int,data:Bundle?){
+            if(resultCode==PlayerRequestCode.COMMIT){
+                val target=nextEpisode?:return
+                if(data==null||activeId!=data.getString("id")||target!=data.getString("target")||
+                    sourceNumber!=data.getInt("request")||isDestroyed||isFinishing)return
+                nextEpisode=null
+                val duration=data.getLong("duration")
+                val pos=data.getLong("position")
+                if(duration>0&&pos>0)event("progress",JSONObject().put("id",activeId)
+                    .put("pos",pos/1000.0).put("duration",duration/1000.0))
+                activeId=target
+                event("episodeChanged",JSONObject().put("id",target).put("request",sourceNumber))
+                return
+            }
             val receiver=data?.getParcelable<ResultReceiver>("reply")?:return
             val video=data.getString("id")
             val quality=data.getString("quality")
-            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||resultCode !in PlayerRequestCode.SOURCE..PlayerRequestCode.DOWNLOAD||!validStreamKey(quality)){
+            if(isDestroyed||isFinishing||!ready||video==null||activeId!=video||resultCode !in PlayerRequestCode.SOURCE..PlayerRequestCode.EPISODE||!validStreamKey(quality)){
                 receiver.send(RESULT_CANCELED,null)
                 return
             }
             playerReply=receiver
+            nextEpisode=null
             val args=JSONObject().put("request",++sourceNumber).put("id",video).put("quality",quality)
             downloadRequest=if(resultCode==PlayerRequestCode.DOWNLOAD)sourceNumber else 0
             when(resultCode){
@@ -244,6 +269,7 @@ class MainActivity:Activity(){
                 PlayerRequestCode.CHOICES -> event("choices",args.put("pixels",data.getString("pixels"))
                     .put("variants",org.json.JSONArray(data.getString("variants")?:"[]")))
                 PlayerRequestCode.DOWNLOAD -> event("playerDownload",args)
+                PlayerRequestCode.EPISODE -> event("episode",args.put("step",data.getString("step")))
             }
         }
     }
@@ -252,7 +278,14 @@ class MainActivity:Activity(){
         val video=p.getString("id")
         val media=p.optJSONObject("media")
         val result=Bundle()
-        if(media!=null){
+        val episode=p.optJSONObject("episode")
+        if(episode!=null){
+            val target=episode.getString("id")
+            requireUser(target!=video&&Network.validId(target)&&validStreamKey(episode.optString("quality")),"无效的分集")
+            episode.optJSONObject("media")?.let{Network.validate(target,it)}
+            result.putInt("request",request)
+            result.putString("episode",episode.toString())
+        }else if(media!=null){
             Network.validate(video,media)
             result.putString("media",media.toString())
         }else if(p.has("choices")){
@@ -263,6 +296,7 @@ class MainActivity:Activity(){
         runOnUiThread{
             if(!isDestroyed&&request==sourceNumber&&activeId==video){
                 downloadRequest=0
+                nextEpisode=episode?.getString("id")
                 playerReply?.send(if(result.containsKey("error"))RESULT_CANCELED else RESULT_OK,result)
                 playerReply=null
             }
@@ -280,6 +314,7 @@ class MainActivity:Activity(){
             .putExtra("position",(arg.optDouble("position",0.0)*1000).toLong().coerceAtLeast(0))
             .putExtra("media",media?.toString())
             .putExtra("site",arg.optString("site"))
+            .putExtra("steps",arg.optJSONObject("steps")?.toString())
             .putExtra("quality",arg.optString("quality","high"))
             .putExtra("canOnline",arg.optBoolean("canOnline",false))
             .putExtra("resolver",sourceResolver)
@@ -334,12 +369,20 @@ class MainActivity:Activity(){
                         val p=JSONObject(args)
                         if(method=="openProfile"&&p.has("task"))requireUser(started,"已暂停")
                         if(method=="openPlatform"||method=="openProfile"&&!p.has("task"))levels.cancel()
-                        val panel=official?:OfficialPage(this@MainActivity,web).also{official=it}
+                        val panel=official?:OfficialPage(this@MainActivity,web,fullscreenChanged={full->
+                            videoFullscreen(full)
+                            if(!full)runJS("window.dispatchEvent(new CustomEvent('player-fullscreen',{detail:false}))")
+                        }).also{official=it}
                         when(method){
                             "openProfile" -> {panel.open(p);answer(id)}
                             "openPlatform" -> {panel.openPlatform(p);answer(id)}
                             "platformAction" -> panel.act(p){answer(id,it)}
-                            "closeProfile" -> {panel.close();answer(id)}
+                            "playerFullscreen" -> {
+                                requireUser(p.opt("full") is Boolean&&(panel.hasVideo()||fullVideo&&!p.getBoolean("full")),"播放器未就绪")
+                                videoFullscreen(p.getBoolean("full"))
+                                answer(id,fullVideo)
+                            }
+                            "closeProfile" -> {videoFullscreen(false);panel.close();answer(id)}
                             "closeSync" -> {panel.closeSync(p.getLong("task"));answer(id)}
                             else -> panel.read(p.optBoolean("advance"),p.optLong("task",0L),p.optBoolean("collections")){answer(id,it)}
                         }
@@ -421,7 +464,7 @@ class MainActivity:Activity(){
             }
         }
         if(requestCode==14){
-            playerReply=null;activeId=null;downloadRequest=0
+            playerReply=null;activeId=null;downloadRequest=0;nextEpisode=null
             data?.getStringExtra("id")?.let{v->
                 val time=data.getLongExtra("pos",0)
                 val duration=data.getLongExtra("duration",0)
@@ -432,20 +475,36 @@ class MainActivity:Activity(){
         }
     }
     override fun dispatchKeyEvent(e:KeyEvent):Boolean{
+        if(official?.inNativeFullscreen()==true){
+            if(e.keyCode==KeyEvent.KEYCODE_BACK||e.keyCode==KeyEvent.KEYCODE_ESCAPE){
+                if(e.action==KeyEvent.ACTION_UP)official?.exitNativeFullscreen()
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
         if(!ready || !isTv())return super.dispatchKeyEvent(e)
         val key=when(e.keyCode){
             KeyEvent.KEYCODE_DPAD_LEFT->"ArrowLeft";KeyEvent.KEYCODE_DPAD_RIGHT->"ArrowRight"
             KeyEvent.KEYCODE_DPAD_UP->"ArrowUp";KeyEvent.KEYCODE_DPAD_DOWN->"ArrowDown"
             KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_BUTTON_A->"Select"
+            KeyEvent.KEYCODE_MENU->if(fullVideo&&official?.hasVideo()==true)"ContextMenu" else return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE->if(official?.hasVideo()==true)"MediaPlayPause" else return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_MEDIA_REWIND->if(official?.hasVideo()==true)"MediaRewind" else return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->if(official?.hasVideo()==true)"MediaFastForward" else return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_CHANNEL_UP->if(official?.hasVideo()==true)"MediaTrackNext" else return super.dispatchKeyEvent(e)
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_CHANNEL_DOWN->if(official?.hasVideo()==true)"MediaTrackPrevious" else return super.dispatchKeyEvent(e)
             else->return super.dispatchKeyEvent(e)
         }
-        if(e.action==KeyEvent.ACTION_DOWN&&(key!="Select"||e.repeatCount==0)){
+        if(e.action==KeyEvent.ACTION_DOWN&&(key.startsWith("Arrow")||e.repeatCount==0)){
             runJS("window.dispatchEvent(new KeyboardEvent('keydown',{key:'"+key+"',bubbles:true,cancelable:true}))")
         }
         return true
     }
     override fun onWindowFocusChanged(hasFocus:Boolean){super.onWindowFocusChanged(hasFocus);if(hasFocus)display()}
-    override fun onBackPressed(){if(ready)event("back")else finish()}
+    override fun onBackPressed(){
+        if(official?.exitNativeFullscreen()==true)return
+        if(ready)event("back")else finish()
+    }
     override fun onResume(){super.onResume();display();if(ready)event("focus")}
     override fun onStart(){super.onStart();started=true}
     override fun onStop(){started=false;castPanel?.dismiss();castPanel=null;official?.closeSync();super.onStop()}

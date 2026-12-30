@@ -10,10 +10,19 @@ import type {AccountSite,AccountState,WebRequest} from '../src/types.ts'
 // Browser state belongs to the in-app site, never the renderer, other providers,
 // an installed browser or the download library.
 const jars=new Map<AccountSite,Electron.Session>()
+// A partition is shared with sign-in and background reads. Grant ordinary
+// user-initiated fullscreen only to the exact foreground playback document.
+const fullscreenPages=new WeakMap<Electron.WebContents,(url:string)=>boolean>()
+export function allowPlayerFullscreen(web:Electron.WebContents,allowed:(url:string)=>boolean){
+  fullscreenPages.set(web,allowed)
+}
 let biliGeneration=0
 export function isolate(jar:Electron.Session){
-  jar.setPermissionRequestHandler((_w,_p,cb)=>cb(false))
-  jar.setPermissionCheckHandler(()=>false)
+  const permitted=(web:Electron.WebContents|null,permission:string,details:{isMainFrame:boolean;requestingUrl?:string})=>
+    permission==='fullscreen'&&!!web&&details.isMainFrame&&!!details.requestingUrl&&
+    fullscreenPages.get(web)?.(details.requestingUrl)===true
+  jar.setPermissionRequestHandler((web,permission,cb,details)=>cb(permitted(web,permission,details)))
+  jar.setPermissionCheckHandler((web,permission,_origin,details)=>permitted(web,permission,details))
   jar.on('will-download',e=>e.preventDefault())
   return jar
 }

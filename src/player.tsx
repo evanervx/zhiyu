@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Hls from 'hls.js'
-import {ChevronLeft, Maximize, Minimize, Play, Pause, Volume2, VolumeX, RotateCcw, RotateCw, Wifi, HardDrive, ChevronDown, Check} from 'lucide-react'
+import {ChevronLeft, Maximize, Minimize, Play, Pause, Volume2, VolumeX, RotateCcw, RotateCw, SkipBack, SkipForward, Wifi, HardDrive, ChevronDown, Check} from 'lucide-react'
 import {formatTime,art} from './catalog'
 import {call,errorMessage,getChoices} from './bridge'
 import {bufferedRanges} from './playback'
 import {StatusIcon,downloadAction,transferPercent} from './views'
-import type {PlayerRequest,Kind,PlayMode,Quality,Job,Choice} from './types'
+import type {PlayerRequest,Kind,PlayMode,Quality,Job,Choice,EpisodeStep} from './types'
 export type Session=PlayerRequest & {src:string;kind:Kind;channelId:string;autoplay?:boolean;expectedHeight?:number}
 interface Props {
   session:Session
@@ -13,6 +13,8 @@ interface Props {
   download:()=>void
   blocked:boolean
   resolve:(mode:PlayMode,quality:Quality,position:number,selected:boolean)=>Promise<PlayerRequest>
+  change:(id:string,step:EpisodeStep)=>Promise<PlayerRequest>
+  committed:(session:Session)=>void
   progress:(id:string,pos:number,duration:number)=>void
   leave:(reason?:string)=>void
 }
@@ -121,7 +123,7 @@ function PlayerDownload({job,download,disabled}:{job?:Job;download:()=>void;disa
   </button>
 }
 
-export function Player({session,job,download,blocked,resolve,progress,leave}:Props){
+export function Player({session,job,download,blocked,resolve,progress,leave,change,committed}:Props){
   const [s,setSession]=useState(session)
   const ref=useRef<HTMLVideoElement>(null)
   const root=useRef<HTMLDivElement>(null)
@@ -134,8 +136,8 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
   const level=sound.muted?0:sound.level
   const [wait,setWait]=useState(true)
   const timer=useRef<number>(0)
-  const actions=useRef({progress,leave})
-  actions.current={progress,leave}
+  const actions=useRef({progress,leave,committed})
+  actions.current={progress,leave,committed}
   const [ranges,setRanges]=useState<Array<{start:number;end:number}>>([])
   const [switching,setSwitching]=useState(false)
   const replacing=useRef(false),mounted=useRef(false)
@@ -154,12 +156,13 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
   }
   function changeStream(next:Session){
     incoming.current=next
+    if(next.id!==s.id){setTime(0);setEnd(0)}
     setWarning('');setResolution('');setRanges([])
     setWait(true);setSession(next);reveal()
   }
-  async function switchTo(mode:PlayMode,quality:Quality,expectedHeight?:number){
+  async function switchTo(mode:PlayMode,quality:Quality,expectedHeight?:number,step?:EpisodeStep){
     const v=ref.current
-    if(!v||replacing.current)return
+    if(!v||replacing.current||blocked||step&&!s.steps?.[step])return
     const position=v.currentTime||time
     const autoplay=!v.paused
     const old={...s,position,autoplay}
@@ -168,20 +171,26 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
     setWarning('')
     v.pause()
     try{
-      const request=await resolve(mode,quality,position,!!expectedHeight)
+      const request=step?await change(s.id,step):await resolve(mode,quality,position,!!expectedHeight)
       if(!mounted.current)return
       if(expectedHeight&&request.media?.served&&request.media.served!==quality)throw Error('该画质已不可用，已保留原播放')
       const result=await call('play',request)
       if(!mounted.current)return
       if(!result.src||!result.kind)throw Error('未能打开片源')
       previous.current=old
-      changeStream({...request,channelId:s.channelId,src:result.src,kind:result.kind,autoplay,expectedHeight})
+      changeStream({...request,steps:request.steps||s.steps,channelId:s.channelId,src:result.src,kind:result.kind,autoplay:!!step||autoplay,expectedHeight})
     }catch(e){
       if(!mounted.current)return
       settled()
       warn(errorMessage(e))
       if(autoplay)void v.play().catch(()=>setPaused(true))
     }
+  }
+  function stepTo(step:EpisodeStep){void switchTo(s.media?'online':'offline',s.quality,undefined,step)}
+  function ended(){
+    if(replacing.current||blocked||!ref.current?.ended)return
+    if(s.steps?.autoNext&&s.steps.next)stepTo('next')
+    else leave()
   }
   async function restoreStream(old:Session){
     previous.current=undefined
@@ -272,7 +281,10 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
       clearTimeout(startup)
       setWait(false)
       // An old canplay event can arrive while the new address is being resolved.
-      if(incoming.current===s)settled()
+      if(incoming.current===s){
+        if(previous.current&&previous.current.id!==s.id)actions.current.committed(s)
+        settled()
+      }
       buffer()
     }
     const dimensions=()=>{
@@ -306,7 +318,7 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
       const d=video.duration, t=video.currentTime
       if(!Number.isFinite(d)||!d)return
       setTime(t);setEnd(d)
-      if(t>0 && Date.now()-lastReport>3500){actions.current.progress(s.id,t,d);lastReport=Date.now()}
+      if(!failed&&incoming.current!==s&&t>0 && Date.now()-lastReport>3500){actions.current.progress(s.id,t,d);lastReport=Date.now()}
     }
     const onKey=(e:KeyboardEvent)=>{
       if(document.querySelector('.veil')||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||root.current?.querySelector('.play-menu'))return
@@ -317,6 +329,9 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
           else actions.current.leave()
         }
       }else if(e.key.toLowerCase()==='f'||e.key==='F11'){if(!e.repeat)void fullscreen()}
+      else if(e.key==='MediaTrackNext'||e.key==='MediaTrackPrevious'){
+        if(!e.repeat)stepTo(e.key==='MediaTrackNext'?'next':'previous')
+      }
       else if(e.key.toLowerCase()==='m'){if(!e.repeat)mute()}
       else if(target instanceof HTMLInputElement&&e.key.startsWith('Arrow')){reveal();return}
       else if(e.key==='ArrowLeft')seek(-10)
@@ -362,7 +377,7 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
       alive=false
       clearTimeout(startup)
       clearTimeout(timer.current)
-      if(video.currentTime>0 && isFinite(video.duration))actions.current.progress(s.id,video.currentTime,video.duration)
+      if(!failed&&incoming.current!==s&&video.currentTime>0 && isFinite(video.duration))actions.current.progress(s.id,video.currentTime,video.duration)
       video.removeEventListener('progress',buffer)
       video.removeEventListener('canplay',ready)
       video.removeEventListener('seeked',buffer)
@@ -382,7 +397,7 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
   return <div className={'screen '+(show||paused?'':'quiet')} ref={root} inert={blocked||undefined} onMouseMove={reveal} role="dialog" aria-label="播放器">
     <div className="screen-back" style={{backgroundImage:'url('+art(s.channelId)+')'}}/>
     <video ref={ref} playsInline onPlaying={()=>{setWait(false);setPaused(false);reveal()}} onWaiting={()=>setWait(true)}
-      onPause={()=>setPaused(true)} onCanPlay={()=>setWait(false)} onClick={toggle} onDoubleClick={fullscreen} onEnded={()=>leave()}/>
+      onPause={()=>setPaused(true)} onCanPlay={()=>setWait(false)} onClick={toggle} onDoubleClick={fullscreen} onEnded={ended}/>
     {(wait||switching)&&<div className="busy"><i/>{switching?'正在切换':'正在缓冲'}</div>}
     <div className="screen-top"><button className="round" aria-label="退出播放" onClick={()=>leave()}><ChevronLeft/></button><b>{s.title}</b>
     </div>
@@ -396,9 +411,11 @@ export function Player({session,job,download,blocked,resolve,progress,leave}:Pro
         <input aria-label="播放进度" type="range" min={0} max={end||1} step={.1} value={time} disabled={switching} aria-valuetext={formatTime(time)+' / '+formatTime(end)} onChange={e=>{ref.current!.currentTime=+e.target.value;setTime(+e.target.value)}}/>
       </div>
       <div className="control-row">
-        <button aria-label={paused?'播放':'暂停'} onClick={toggle}>{paused?<Play fill="currentColor"/>:<Pause fill="currentColor"/>}</button>
+        <button data-key="player-previous" aria-label="上一集" title="上一集" disabled={switching||!s.steps?.previous} onClick={()=>stepTo('previous')}><SkipBack/></button>
         <button aria-label="后退 10 秒" onClick={()=>seek(-10)}><RotateCcw/></button>
+        <button aria-label={paused?'播放':'暂停'} onClick={toggle}>{paused?<Play fill="currentColor"/>:<Pause fill="currentColor"/>}</button>
         <button aria-label="前进 10 秒" onClick={()=>seek(10)}><RotateCw/></button>
+        <button data-key="player-next" aria-label="下一集" title="下一集" disabled={switching||!s.steps?.next} onClick={()=>stepTo('next')}><SkipForward/></button>
         <span className="play-time">{formatTime(time)} / {formatTime(end)}</span><div className="spacer"/>
         {!s.media?.exclusive&&<PlayerDownload job={job} download={download} disabled={switching||!s.media||!s.canOnline}/>}
         <PlaybackChoices key={s.src} item={s} offlineReady={job?.state==='done'} resolution={resolution} disabled={switching} select={switchTo} reveal={reveal}/>

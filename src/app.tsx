@@ -9,10 +9,11 @@ import { Header, Card, Hero, Shelf, Empty, ExploreButton, Info, Downloads, tv, d
 import type { Page,MainProps } from './views'
 import {Player} from './player'
 import type {Session} from './player'
+import {episodeOrder,type EpisodeOrder} from './episode-order'
 import {focusKey,keyOf,move,tabInDialog} from './focus'
 import {resolveMedia} from './media'
 import {streamKey,levels,levelName} from './playback'
-import type { Channel, Episode, Job, Media, NativeEvent, Selection, StoreInfo, Topic, PlayMode, Quality, PlayerRequest } from './types'
+import type { Channel, Episode, EpisodeStep, Job, Media, NativeEvent, Selection, StoreInfo, Topic, PlayMode, Quality, PlayerRequest } from './types'
 import './style.css'
 import './adaptive.css'
 import './collection.css'
@@ -72,8 +73,10 @@ function App(){
   const [route,setRoute]=useState<Route>(start)
   const [session,setSession]=useState<Session>()
   const playingItem=useRef<Selection|undefined>(undefined)
+  const playingOrder=useRef<EpisodeOrder|undefined>(undefined)
+  const exitPortalFull=useRef<(()=>boolean)|undefined>(undefined)
   const [portal,setPortal]=useState<Portal>()
-  const [videoInfo,showInfo]=useState<Selection>()
+  const [videoInfo,showInfo]=useState<Selection & {shown:Episode[]}>()
   const [official,setOfficial]=useState<ProfileSource>()
   const [list,setList]=useState<Job[]>([])
   const [disk,setDisk]=useState<StoreInfo>()
@@ -99,13 +102,20 @@ function App(){
     toastTimer.current=window.setTimeout(()=>setStatus(''),3600)
   }
   const accounts=useAccounts(page==='settings',note)
-  function portalFor(s:Selection,position=prefs.history[s.episode.id]?.pos||0){
+  function orderFor(s:Selection,shown?:Episode[],officialPage=false){
+    const localOnly=!officialPage&&(page==='downloads'||!navigator.onLine)
+    const rows=sourceRows[sourceId(s.channel)]||[]
+    return episodeOrder(s,rows,shown,ep=>
+      !officialPage&&jobs[ep.id]?.state==='done'&&canViewDownload(s)||
+      !localOnly&&inView(s)&&statusFor(ep)!=='gone',prefs.autoNext,localOnly)
+  }
+  function portalFor(s:Selection,order:EpisodeOrder){
     const site=platformOf(s)
     if(!site||!inView(s))return note('该节目不在当前可播放范围内')
     if(!navigator.onLine)return note('请先联网再打开平台网页')
     showInfo(undefined)
     setSession(undefined)
-    setPortal({site,item:s,position})
+    setPortal({site,item:s,order,position:live.current.history[s.episode.id]?.pos||0})
   }
   function persist(change:Partial<Prefs>){setPrefs(old=>({...old,...change}))}
   useEffect(()=>{try{localStorage.setItem('zhiyu1',JSON.stringify(prefs))}catch{note('本机存储不足，偏好设置未能保存')}},[prefs])
@@ -169,6 +179,8 @@ function App(){
     })
   }
   function leave(reason?:string){
+    playingItem.current=undefined
+    playingOrder.current=undefined
     setSession(undefined)
     if(reason)note(reason)
     if(tv||document.documentElement.classList.contains('keyboard'))requestAnimationFrame(()=>focusKey(lastCard.current))
@@ -269,6 +281,7 @@ function App(){
     if(busy){transaction.current++;setBusy('');return}
     if(modal){showModal(undefined);return}
     if(portal){
+      if(exitPortalFull.current?.())return
       if(!portal.item&&portal.site==='douyin')void accounts.recoverDouyin()
       setPortal(undefined)
       return
@@ -307,7 +320,9 @@ function App(){
     function down(e:KeyboardEvent){
       if((session&&!modal&&!busy)||e.defaultPrevented||e.isComposing)return
       if(['Escape','BrowserBack'].includes(e.key)||e.key==='Backspace'&&!isSearch(document.activeElement)){
-        e.preventDefault();back();return
+        e.preventDefault()
+        if(!e.repeat)back()
+        return
       }
       if(busy){e.preventDefault();return}
       if(tv&&isSearch(document.activeElement)&&e.key==='Select'){
@@ -359,18 +374,38 @@ function App(){
     return {id:e.id,title:c.name+' · '+e.title,position,media,quality,canOnline,canOffline:local,site:c.source||c.site,
       poster:e.image?.startsWith('covers/')?e.image:art(c.id)}
   }
-  function play(s:Selection,onlineOnly=false,position=prefs.history[s.episode.id]?.pos||0){
+  async function episodeRequest(s:Selection,order:EpisodeOrder,onlineOnly=false,position=live.current.history[s.episode.id]?.pos||0){
+    const quality=(s.channel.source||s.channel.site)==='douyin'?'high':live.current.streaming
+    const request=await playback(s,onlineOnly?'online':order.localOnly?'offline':'auto',quality,position)
+    request.steps=order.steps(request.id)
+    return request
+  }
+  async function adjacentRequest(id:string,step:EpisodeStep){
+    const order=playingOrder.current
+    const s=order?.adjacent(id,step)
+    if(!s||!order||playingItem.current?.episode.id!==id)throw Error('当前选集已变化，请重新打开')
+    const request=await episodeRequest(s,order)
+    if(playingOrder.current!==order||playingItem.current?.episode.id!==id)throw Error('已取消切集')
+    return request
+  }
+  function commitEpisode(id:string){
+    const next=playingOrder.current?.item(id)
+    if(!next)return
+    playingItem.current=next
+    if(jobs[id]?.state!=='done')void rememberPicture(id,thumb(next.episode))
+  }
+  function play(s:Selection,onlineOnly=false,position=prefs.history[s.episode.id]?.pos||0,order=orderFor(s)){
     const e=s.episode
     if(!inView(s)&&!(canViewDownload(s)&&jobs[e.id]?.state==='done'))return note('该节目不在当前可播放范围内')
     lastCard.current=keyOf()
     run('准备播放',async valid=>{
       // Login may change the available stream, never the destination of a Play action.
-      const initialQuality=(s.channel.source||s.channel.site)==='douyin'?'high':prefs.streaming
-      const request=await playback(s,onlineOnly?'online':'auto',initialQuality,position)
+      const request=await episodeRequest(s,order,onlineOnly,position)
       if(!valid())return
-      playingItem.current=s
       const result=await call('play',request)
       if(!valid()){call('closePlayer').catch(()=>{});return}
+      playingItem.current=s
+      playingOrder.current=order
       if(request.media)void rememberPicture(e.id,thumb(e))
       if(result.src&&result.kind)setSession({...request,channelId:s.channel.id,src:result.src,kind:result.kind})
     })
@@ -379,11 +414,20 @@ function App(){
   useEffect(()=>{
     const receive=(event:Event)=>{
       const e=(event as CustomEvent<NativeEvent>).detail
-      if(!e.request||!e.id||!['source','choices','playerDownload'].includes(e.type))return
+      if(!e.request||!e.id)return
+      if(e.type==='episodeChanged'){
+        commitEpisode(e.id)
+        return
+      }
+      if(!['source','choices','playerDownload','episode'].includes(e.type))return
       const s=playingItem.current
       const reply={request:e.request,id:e.id}
       const handle=async()=>{
         if(!s||s.episode.id!==reply.id)throw Error('请重新打开节目')
+        if(e.type==='episode'){
+          if(e.step!=='previous'&&e.step!=='next')throw Error('切集方向无效')
+          return {...reply,episode:await adjacentRequest(reply.id,e.step)}
+        }
         if(e.type==='playerDownload'){
           await startTransfer(s,()=>playingItem.current===s,reply.request)
           return {...reply,queued:true}
@@ -396,10 +440,10 @@ function App(){
         const req=await playback(s,e.mode,e.quality,0,!!e.selected)
         return {...reply,media:req.media}
       }
-      void handle().then(
-        result=>call('switchSource',result),
-        err=>call('switchSource',{...reply,error:errorMessage(err)})
-      ).catch(()=>{})
+      // Validation can also fail in the native bridge. Let the waiting player
+      // keep the current episode immediately instead of waiting for a timeout.
+      void handle().then(result=>call('switchSource',result)).catch(err=>
+        call('switchSource',{...reply,error:errorMessage(err)}).catch(()=>{}))
     }
     window.addEventListener('native',receive)
     return ()=>window.removeEventListener('native',receive)
@@ -681,7 +725,7 @@ function App(){
         {shelf('走近人工智能',['qiuzhi','yi','gong','zhuo','suo','xiao'],'tech')}
       </div>}
       {page==='detail'&&channel&&<Info key={sourceId(channel)+(route.episode||'')} c={channel} updating={updates.display} automatic={autoStatus} autoInfo={activeAuto&&!updates.working} switchSite={()=>switchSite(channel)} e={current||lastOf(channel)} episodes={episodes[channel.id]} reference={prefs.references[sourceId(channel)]} favorite={prefs.favorites.includes(channel.id)}
-         toggle={()=>toggle(channel)} fill={rows=>fillDates(channel,rows)} details={episode=>showInfo({episode,channel})} download={episode=>download({channel,episode})} play={episode=>play({channel,episode})} jobs={jobs} history={prefs.history} extras={prefs.extras[sourceId(channel)]?.length||0} refresh={album=>refresh(channel,album)} addLink={()=>addLink()} choose={()=>pick(channel)} chosen={prefs.chosen.includes(channel.id)} ageAllowed={visible.includes(channel)}/>}
+         toggle={()=>toggle(channel)} fill={rows=>fillDates(channel,rows)} details={(episode,shown)=>showInfo({episode,channel,shown})} download={episode=>download({channel,episode})} play={(episode,shown)=>play({channel,episode},false,undefined,orderFor({channel,episode},shown))} jobs={jobs} history={prefs.history} extras={prefs.extras[sourceId(channel)]?.length||0} refresh={album=>refresh(channel,album)} addLink={()=>addLink()} choose={()=>pick(channel)} chosen={prefs.chosen.includes(channel.id)} ageAllowed={visible.includes(channel)}/>}
       {(page==='explore'||page==='search')&&<section className="page">
         <div className="line"><h1>{page==='search'?'搜索':'找片'} <small>{group.length} 个栏目</small></h1>
           <button className="action glass compact" onClick={()=>addLink()} data-key="import"><Link2/>添加节目</button>
@@ -719,6 +763,8 @@ function App(){
           {tabs([0,6,8,10],prefs.age,n=>{persist({age:n});setAge(0);setTopic('all');showPreview('');setSlide(0)})}</div>
         <div className="setting"><div><strong>家庭精选</strong><small>在栏目详情中点「加入精选」，可将常看的栏目放在首页前排。</small></div>
           <button className="action glass compact" data-key="only" onClick={()=>chosenCount?persist({onlyChosen:!prefs.onlyChosen}):note('请先在栏目详情中添加精选')}>{onlyChosen?'只显示自选':'自选和推荐'} · {chosenCount}</button></div>
+        <div className="setting"><div><strong>自动播放下一集</strong><small>播完后按当前选集顺序继续，最后一集播完即停。从下载页进入时只连播本栏已下载的节目。</small></div>
+          <button className="action glass compact" data-key="auto-next" aria-pressed={prefs.autoNext} aria-label="自动播放下一集" onClick={()=>persist({autoNext:!prefs.autoNext})}>{prefs.autoNext?'已开启':'已关闭'}</button></div>
         <div className="setting"><div><strong>默认在线画质</strong><small>抖音优先播放最高可用画质，可在播放时切换。以下设置用于其他平台的在线播放。</small></div>
           <div className="chips">{levels.map(q=><button key={q} data-key={'default-'+q} className={prefs.streaming===q?'active':''} aria-pressed={prefs.streaming===q} onClick={()=>persist({streaming:q})}>{levelName[q]}</button>)}</div></div>
         <div className="setting"><div><strong>离线存储</strong><small>下载自动选择最高可用画质。{tv?'视频仅保存至 U 盘。':''}</small><small>{disk?.label||'未选择存储'}</small></div><button className="action glass compact" data-key="downloads" onClick={()=>go('downloads')}>管理下载</button></div>
@@ -732,16 +778,17 @@ function App(){
       {modal.field&&<input ref={input} aria-label="分享链接" placeholder="粘贴抖音或 B 站分享文本、央视网址" required maxLength={2500}/>}
       <div className="hero-actions"><button type="button" className="action glass" data-key="cancel" onClick={back}>取消</button><button className={'action '+(modal.destructive?'danger':'primary')} type="submit" data-key="ok">{modal.confirm}</button></div>
     </form></div>}
-    {videoInfo&&<VideoDetails item={videoInfo} auto={prefs.autoUpdate} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo):undefined}/>}
+    {videoInfo&&<VideoDetails item={videoInfo} auto={prefs.autoUpdate} close={back} platform={platformOf(videoInfo)&&inView(videoInfo)?()=>portalFor(videoInfo,orderFor(videoInfo,videoInfo.shown,true)):undefined}/>}
     {portal&&<SitePanel source={portal} notice={status} blocked={!!modal||!!busy} progress={remember} close={back}
+      exitFull={exitPortalFull} change={s=>portalFor(s,portal.order!)}
       job={portal.item?jobs[portal.item.episode.id]:undefined} download={download}
       rateLimited={keepOpen=>{accounts.limitDouyin();if(!keepOpen)back()}}
       connected={(site,state)=>{accounts.connect(site,state);setPortal(undefined)}}
-      regular={(s,pos)=>{setPortal(undefined);play(s,true,pos)}}/>}
+      regular={(s,pos)=>{setPortal(undefined);play(s,true,pos,portal.order)}}/>}
     {editing&&<ChannelEditor entry={editing} save={saveChannel} close={back} restore={originals.find(c=>c.id===editing.channel.id)||editing.channel}/>}
     {official&&<ProfilePanel source={official} linked={linked} existing={selections} close={()=>setOfficial(undefined)} apply={(rows,total)=>{applyUpdates(official.channel,rows,total);setOfficial(undefined)}}/>}
     {session&&<Player session={session} job={jobs[session.id]} download={()=>download(playingItem.current!)} blocked={!!modal||!!busy} resolve={(mode,q,pos,selected)=>playback(playingItem.current!,mode,q,pos,selected)}
-      progress={remember} leave={leave}/>}
+      change={adjacentRequest} committed={s=>{commitEpisode(s.id);setSession(s)}} progress={remember} leave={leave}/>}
     {busy&&<div className="veil busy-bg"><div className="busy"><i/>{busy}<button className="round" aria-label="取消操作" onClick={back}><X/></button></div></div>}
     {status&&<div role="status" className="toast">{status}</div>}
   </>

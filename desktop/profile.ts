@@ -1,20 +1,21 @@
 import {MessageChannelMain,WebContentsView,session} from 'electron'
 import type {BrowserWindow,WebContents,WebPreferences} from 'electron'
 import {loginTitle,loginWindow,showLogin} from './douyin-login.ts'
-import {canUseEdge,closeEdge,isEdge,edgeTask,openEdge,edgeAction,edgeRead} from './douyin-edge.ts'
+import {canUseEdge,closeEdge,isEdge,isEdgeVideo,edgeTask,openEdge,edgeAction,edgeRead} from './douyin-edge.ts'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import path from 'node:path'
 import type {Calls,PlatformFrame} from '../src/types.ts'
 
-import {accountSession,isolate} from './accounts.ts'
+import {accountSession,allowPlayerFullscreen,isolate} from './accounts.ts'
 import {allowPlatform,douyinQrStage,platformTarget} from '../src/platform.ts'
 import type {PlatformRequest} from '../src/types.ts'
 
 // External pages never receive the application preload, local media scheme or
 // native bridge. The isolated observer only sees vetted control requests.
-type Panel={task?:number;view?:WebContentsView;popup?:BrowserWindow;web:WebContents;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;collection?:string;failed?:boolean;rateLimited?:boolean;qrLimit?:ReturnType<typeof douyinQrStage>;top:number;portal?:PlatformRequest;linked?:boolean}
+type Panel={task?:number;view?:WebContentsView;popup?:BrowserWindow;web:WebContents;win:BrowserWindow;url:string;profile:string;video?:string;series?:string;collection?:string;failed?:boolean;rateLimited?:boolean;qrLimit?:ReturnType<typeof douyinQrStage>;top:number;portal?:PlatformRequest;linked?:boolean;htmlFull?:boolean}
 let active:Panel|undefined
+export function hasPlatformVideo(){return !!active?.portal?.video||isEdgeVideo()}
 const ui=(file:string)=>readFileSync(path.join(__dirname,'../ui',file),'utf8')
 export function closeSync(task?:number){
   const job=active?.task||edgeTask()
@@ -62,8 +63,8 @@ export function openPlatform(win:BrowserWindow,p:PlatformRequest){
   }
   showSite(win,url,{url,profile:'',portal:{site:p.site,video:p.video,page:p.page,top:p.top},top:p.top})
 }
-function panelBounds(win:BrowserWindow,top:number){
-  if(!Number.isFinite(top)||top<=0||top>.8)throw Error('窗口太小，请放大窗口')
+function panelBounds(win:BrowserWindow,top:number,video=false){
+  if(!Number.isFinite(top)||top<0||top===0&&!video||top>.8)throw Error('窗口太小，请放大窗口')
   const [width,height]=win.getContentSize(),y=Math.ceil(height*top)
   return {x:0,y,width,height:height-y}
 }
@@ -76,7 +77,8 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
       if(!active.failed)showLogin(active.popup)
       return
     }
-    active.view?.setBounds(bounds)
+    active.top=p.top
+    active.view?.setBounds(active.htmlFull?panelBounds(win,0,true):bounds)
     if(portal)active.web.setZoomFactor(Math.min(1,width/1060))
     return
   }
@@ -136,6 +138,19 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   }
   web.on('will-navigate',(e,u)=>{if(!allowed(u))e.preventDefault()})
   web.on('will-redirect',(e,u,_inPlace,main)=>{if(main&&!allowed(u))e.preventDefault()})
+  if(view&&portal?.video&&portal.site==='bili'){
+    allowPlayerFullscreen(web,requested=>active===panel&&!panel.failed&&!web.isDestroyed()&&view.getVisible()&&
+      allowed(requested)&&allowed(web.getURL()))
+    // HTML fullscreen changes the window but not the embedded view's bounds.
+    // Keep the site's own controls edge to edge until its native exit event.
+    const fit=(full:boolean)=>{
+      if(active!==panel||win.isDestroyed()||web.isDestroyed())return
+      panel.htmlFull=full
+      view.setBounds(panelBounds(win,full?0:panel.top,true))
+    }
+    web.on('enter-html-full-screen',()=>fit(true))
+    web.on('leave-html-full-screen',()=>fit(false))
+  }
   let lastRestore=0
   web.on('did-navigate-in-page',(_e,u,main)=>{
     if(!main||allowed(u)||active!==panel)return
@@ -150,7 +165,10 @@ function showSite(win:BrowserWindow,url:string,p:Omit<Panel,'win'|'view'|'popup'
   web.on('before-input-event',(e,input)=>{
     if(input.type==='keyDown'&&['Escape','BrowserBack'].includes(input.key)){
       e.preventDefault()
-      win.webContents.send('source-back')
+      if(input.isAutoRepeat)return
+      if(active===panel&&panel.htmlFull&&portal){
+        void platformAction({site:portal.site,action:'restore'}).catch(()=>{})
+      }else win.webContents.send('source-back')
     }
   })
   if(view){
@@ -168,18 +186,23 @@ export async function platformAction(args:Calls['platformAction'][0]){
   const s=active
   if(!s?.portal||s.portal.site!==args.site)throw Error('页面已关闭')
   const {web,popup}=s
-  if(s.rateLimited)return {state:'rateLimited'}
-  if(s.failed||web.isDestroyed())return {state:'unavailable'}
-  if(popup&&args.action==='show'){showLogin(popup);return {state:'loading'}}
+  if(web.isDestroyed())return {state:'unavailable'}
   const {action,position}=args
+  let inset=0
   if(action==='resize'){
-    const bounds=panelBounds(s.win,args.top??0)
+    const bounds=panelBounds(s.win,args.top??NaN,!!s.portal.video)
     if(s.view){
-      s.view.setBounds(bounds)
+      s.top=args.top!
+      s.view.setBounds(s.htmlFull?panelBounds(s.win,0,true):bounds)
       web.setZoomFactor(Math.min(1,bounds.width/1060))
     }
-    return {state:'loading'}
+    if(!s.portal.video||s.portal.site!=='bili')return {state:'loading'}
+    inset=bounds.y/(bounds.y+bounds.height)
   }
+  // Even after a failed navigation the parent must be able to uncover Back.
+  if(s.rateLimited)return {state:'rateLimited'}
+  if(s.failed)return {state:'unavailable'}
+  if(popup&&action==='show'){showLogin(popup);return {state:'loading'}}
   if(action==='hide'||action==='show')s.view?.setVisible(action==='show')
   if(!allowPlatform(s.portal,web.getURL()))return {state:'loading'}
   // A single-use port works after DOM creation even while unrelated images or
@@ -194,7 +217,7 @@ export async function platformAction(args:Calls['platformAction'][0]){
     const timer=setTimeout(()=>finish({state:'loading'}),2600)
     port1.once('message',event=>finish(event.data))
     port1.start()
-    try{web.postMessage('inspect-site',{...s.portal,action,position},[port2])}
+    try{web.postMessage('inspect-site',{...s.portal,action,position,inset},[port2])}
     catch{port2.close();finish({state:'loading'})}
   })
   if(active!==s||web.isDestroyed()||!allowPlatform(s.portal,web.getURL()))return {state:'loading'}

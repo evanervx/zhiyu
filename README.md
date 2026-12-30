@@ -16,13 +16,15 @@
 
 | 在哪里看 | 下载 | 第一次使用 |
 | --- | --- | --- |
-| **安卓手机、平板、触屏学习机** | [安卓版 0.3.15 · APK](https://github.com/evanervx/zhiyu/releases/download/v0.3.15/Zhiyu-Android-0.3.15.apk) | 触控操作，下载到本机，也能投到电视 |
-| **安卓电视、电视盒子** | [电视版 0.3.15 · APK](https://github.com/evanervx/zhiyu/releases/download/v0.3.15/Zhiyu-TV-0.3.15.apk) | 遥控器操作，联网直接看，下载需接 U 盘 |
-| **Windows 电脑** | [Windows x64 0.3.13 · ZIP](https://github.com/evanervx/zhiyu/releases/download/v0.3.13/Zhiyu-Windows-x64-0.3.13.zip) | 完整解压，打开文件夹里的 `知屿.exe` |
+| **安卓手机、平板、触屏学习机** | [安卓版 0.3.18 · APK](https://github.com/evanervx/zhiyu/releases/download/v0.3.18/Zhiyu-Android-0.3.18.apk) | 触控操作，下载到本机，也能投到电视 |
+| **安卓电视、电视盒子** | [电视版 0.3.18 · APK](https://github.com/evanervx/zhiyu/releases/download/v0.3.18/Zhiyu-TV-0.3.18.apk) | 遥控器操作，联网直接看，下载需接 U 盘 |
+| **Windows 电脑** | [Windows x64 0.3.18 · ZIP](https://github.com/evanervx/zhiyu/releases/download/v0.3.18/Zhiyu-Windows-x64-0.3.18.zip) | 完整解压，打开文件夹里的 `知屿.exe` |
 
 安卓需要 **Android 7.0 或更高版本**及可用的系统 WebView。升级时先暂停下载，退出后用同类型 APK 覆盖安装，请保留旧版数据。Windows 为免安装包，尚未做商业代码签名。
 
-[版本说明与校验值](docs/downloads.md) · [全部版本](https://github.com/evanervx/zhiyu/releases) · [电视启动排障](docs/guide.md#电视卡在启动页)
+[0.3.18 更新说明](https://github.com/evanervx/zhiyu/releases/tag/v0.3.18) · [安装与校验](docs/downloads.md) · [全部版本](https://github.com/evanervx/zhiyu/releases) · [电视启动排障](docs/guide.md#电视卡在启动页)
+
+**在 B 站原网页全屏看。** 点「返回」右侧的「全屏」，顶部工具栏和弹幕输入栏会收起。想换一集，电视按遥控器上键，电脑把鼠标移到屏幕最上沿，手机和平板轻点画面上方。[全屏、切集和自动连播](docs/guide.md#全屏与切集)
 
 ## 今晚看什么
 
@@ -51,7 +53,7 @@
 
 ## 客厅里有两种看法
 
-**直接用电视。** 装电视版，拿起遥控器就能选片。确定键播放或暂停，左右键跳转 10 秒，上键选画质，下键管下载。不需要常开的电脑或 NAS。
+**直接用电视。** 装电视版，拿起遥控器就能选片。用知屿播放器时，确定键播放或暂停，左右键跳转 10 秒，上键打开切集和画质菜单，下键管下载。不需要常开的电脑或 NAS。
 
 **用手机选，电视播。** 让安卓手机或平板和电视连到同一个家庭网络，在播放器右上角点投屏。电视独立播放视频，手机能锁屏，也能继续控制进度、音量和下一集。
 

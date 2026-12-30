@@ -8,7 +8,7 @@ import {playlist} from './dash.ts'
 import { Library, rangeOf } from './library.ts'
 import {accountState,accountText,douyinLevels,signOut} from './accounts.ts'
 import {bindEdge} from './douyin-edge.ts'
-import {openPlatform,platformAction,openProfile,readProfile,closeProfile,closeSync} from './profile.ts'
+import {openPlatform,platformAction,openProfile,readProfile,closeProfile,closeSync,hasPlatformVideo} from './profile.ts'
 import { checkUrl } from '../src/media.ts'
 import type { Media, PlayerRequest } from '../src/types.ts'
 
@@ -21,7 +21,7 @@ let playing:Watching|undefined
 let playerOwnsFullscreen=false
 function playerFullscreen(full:boolean){
   const win=windowRef
-  if(!win||win.isDestroyed()||!playing||typeof full!=='boolean')throw Error('播放器未就绪')
+  if(!win||win.isDestroyed()||(!playing&&!hasPlatformVideo()&&(full||!playerOwnsFullscreen))||typeof full!=='boolean')throw Error('播放器未就绪')
   if(full&&!win.isFullScreen())playerOwnsFullscreen=true
   if(full!==win.isFullScreen())win.setFullScreen(full)
   if(!full)playerOwnsFullscreen=false
@@ -37,9 +37,8 @@ function begin(request:PlayerRequest){
   const {id,media}=request
   if(media)guardMedia(id,media)
   const kind=media?.kind || library.local(id).j.kind
-  // Check availability before retiring the working stream. A rendition change keeps the window.
-  if(playing?.id===id)playing.controller.abort()
-  else closePlayer()
+  // Validate first. Switching episodes or renditions keeps the same player window.
+  playing?.controller.abort()
   playing={token:randomUUID(),id,media,files:new Map(),controller:new AbortController()}
   const key=kind==='mp4'?'main.mp4':'index.m3u8'
   if(media?.kind==='dash'){
@@ -145,6 +144,11 @@ function openWindow(){
   }
   win.on('enter-full-screen',syncFullscreen)
   win.on('leave-full-screen',syncFullscreen)
+  // A site can enter HTML fullscreen while the player already owns the window.
+  // In that case Chromium restores the previous (still fullscreen) window.
+  win.on('leave-html-full-screen',()=>{
+    if(playerOwnsFullscreen&&hasPlatformVideo())playerFullscreen(false)
+  })
   win.webContents.on('did-start-navigation',(_e,_url,inPlace,main)=>{if(main&&!inPlace){closeProfile();closePlayer()}})
   win.on('closed',()=>{closePlayer();windowRef=undefined})
   win.loadURL(ORIGIN+'/index.html')
@@ -169,7 +173,9 @@ app.whenReady().then(()=>{
         case 'openProfile': return await openProfile(windowRef!,p)
         case 'readProfile': return await readProfile(p.advance,p.task,p.collections===true)
         case 'closeSync': if(Number.isSafeInteger(p.task))closeSync(p.task);return
-        case 'closeProfile': return closeProfile()
+        case 'closeProfile':
+          if(!playing&&playerOwnsFullscreen)closePlayer()
+          return closeProfile()
         case 'jobs': return library.list()
         case 'transferProgress': return library.progress()
         case 'storage': return library.info()

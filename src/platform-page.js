@@ -1,7 +1,7 @@
 // Executed only inside the chosen provider page, without an application bridge.
 // Never read form fields, QR payloads, browser storage or media URLs. Use the
 // player's ordinary, enabled menu entries and return only playback measurements.
-export function inspect({site,video,page,action,position,touch}) {
+export function inspect({site,video,page,action,position,touch,inset}) {
   const bili=site==='bili'
   const root=bili?'https://www.bilibili.com':'https://www.douyin.com'
   const path=location.pathname.replace(/\/$/,'')
@@ -10,6 +10,39 @@ export function inspect({site,video,page,action,position,touch}) {
   const login=bili&&!video&&location.origin==='https://passport.bilibili.com'
   if(!login&&location.origin!==root)return bad
   if(video&&(path!=='/video/'+video||bili&&Number(new URL(location.href).searchParams.get('p')||1)!==(page||1)))return bad
+  // Keep the site's player, captions and normal controls in place. Only change
+  // presentation in this document. Removing the markers restores even dynamic
+  // inline dimensions and scroll position without restarting playback.
+  const wakeEvents=['mousemove','touchstart']
+  const setInset=(node,top)=>{
+    if(!node)return
+    // The host toolbar occupies a strip above this child view. Clip the top
+    // behind that strip without rescaling the picture or moving the controls.
+    if(Number.isFinite(top)&&top>0&&top<=.8)node.style.setProperty('--zhiyu-full-height',100/(1-top)+'vh')
+    else node.style.removeProperty('--zhiyu-full-height')
+  }
+  if(video&&action==='resize'){
+    setInset(document.querySelector('[data-zhiyu-fit=box],[data-zhiyu-fit=native]'),inset)
+    return {state:'loading'}
+  }
+  const restore=()=>{
+    document.querySelector('style[data-zhiyu-fit]')?.remove()
+    for(const node of document.querySelectorAll('[data-zhiyu-fit]')){
+      if(node.__zhiyuWake){
+        for(const event of wakeEvents)node.removeEventListener(event,node.__zhiyuWake,true)
+        setInset(node,0)
+        delete node.__zhiyuWake
+        delete node.__zhiyuActivity
+      }
+      if(node.getAttribute('data-zhiyu-fit')==='native')node.removeAttribute('controls')
+      node.removeAttribute('data-zhiyu-fit')
+    }
+  }
+  if(video&&action==='restore'){
+    if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{})
+    restore()
+    return {state:'loading',expanded:false}
+  }
   const visible=e=>{
     const box=e.getBoundingClientRect()
     const style=getComputedStyle(e)
@@ -145,10 +178,78 @@ export function inspect({site,video,page,action,position,touch}) {
     if(Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===time.slice(1,4).join('-'))published=t/1000-28800
   }
   const loginRequired=/登录后(?:可|即)?观看|请先登录后观看|登录后继续观看|请登录后继续观看/.test(frameText)
-  const v=[...document.querySelectorAll('video')].filter(visible).sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)[0]
+  const selector=bili?'.bpx-player-container,#bilibili-player':'.xgplayer,[data-e2e="feed-video"],#douyin-player'
+  const videos=[...document.querySelectorAll('video')].filter(visible).sort((a,b)=>b.clientWidth*b.clientHeight-a.clientWidth*a.clientHeight)
+  const v=videos.find(el=>el.closest(selector))||videos[0]
   if(!v||v.clientWidth<120)return {state:'loading',published,loginRequired}
   const result={state:'watch',published,loginRequired,position:v.currentTime||0,duration:Number.isFinite(v.duration)?v.duration:0,
     paused:v.paused,width:v.videoWidth||0,height:v.videoHeight||0}
+  const player=v.closest(selector)
+  const box=player||v
+  // A player can fill the viewport but still be underneath a fixed navigation
+  // bar or a different stacking context. Check the visible surface as well.
+  const surface=(bili&&v.closest('.bpx-player-video-area'))||box
+  const fillsView=()=>{
+    const r=v.getBoundingClientRect()
+    if(Math.abs(r.left)>3||Math.abs(r.top)>3||Math.abs(r.right-innerWidth)>3||Math.abs(r.bottom-innerHeight)>3)return false
+    for(const x of [.04,.5,.94])for(const y of [1,innerHeight*.025,innerHeight*.45,innerHeight*.92]){
+      if(!surface.contains(document.elementFromPoint(innerWidth*x,y)))return false
+    }
+    return true
+  }
+  if(v.ended&&result.duration>0)result.ended=true
+  if(action==='expand'&&!loginRequired){
+    restore()
+    const mark=(node,value)=>node.setAttribute('data-zhiyu-fit',value)
+    for(let el=box.parentElement;el;el=el.parentElement)mark(el,'outer')
+    mark(box,'box')
+    if(player){
+      for(let el=v.parentElement;el&&el!==player;el=el.parentElement)mark(el,'inside')
+      mark(v,'video')
+    }else if(!v.controls){mark(v,'native');v.controls=true}
+    const style=document.createElement('style')
+    mark(style,'style')
+    // Only the path to the player stays visible. This also covers panels added
+    // after entry. Keep their layout intact so Back restores the scroll position.
+    style.textContent=`
+      html[data-zhiyu-fit],body[data-zhiyu-fit]{overflow:hidden!important}
+      html[data-zhiyu-fit] [data-zhiyu-fit=outer]>:not([data-zhiyu-fit]){
+        opacity:0!important;pointer-events:none!important;transition:none!important}
+      html[data-zhiyu-fit] [data-zhiyu-fit=outer]>:not([data-zhiyu-fit]) *{pointer-events:none!important}
+      [data-zhiyu-fit=outer]{transform:none!important;translate:none!important;scale:none!important;rotate:none!important;contain:none!important;perspective:none!important;filter:none!important;backdrop-filter:none!important;will-change:auto!important;clip-path:none!important;z-index:auto!important;isolation:auto!important;opacity:1!important}
+      [data-zhiyu-fit=box],[data-zhiyu-fit=native],[data-zhiyu-fit=inside],video[data-zhiyu-fit]{
+        box-sizing:border-box!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;
+        width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;
+        top:0!important;left:0!important;right:0!important;bottom:0!important;transform:none!important;transition:none!important}
+      [data-zhiyu-fit=box],[data-zhiyu-fit=native]{
+        position:fixed!important;z-index:2147483646!important;background:#000!important;overflow:hidden!important;pointer-events:auto!important;
+        top:auto!important;height:var(--zhiyu-full-height,100%)!important}
+      [data-zhiyu-fit=box]:fullscreen{height:100%!important}
+      [data-zhiyu-fit=box]:-webkit-full-screen{height:100%!important}
+      /* The regular Bilibili comment composer is a sibling of the video area
+         INSIDE the player. Keep captions, danmaku and playback controls. */
+      [data-zhiyu-fit=box] .bpx-player-sending-area{display:none!important}
+      [data-zhiyu-fit=inside],[data-zhiyu-fit=video]{position:absolute!important}
+      video[data-zhiyu-fit]{object-fit:contain!important;object-position:center!important}
+    `
+    ;(document.head||document.documentElement).appendChild(style)
+    if(!style.sheet||!fillsView())restore()
+    else if(!box.__zhiyuWake){
+      box.__zhiyuWake=event=>{
+        if(document.fullscreenElement||document.webkitFullscreenElement)return
+        const tap=event.type==='touchstart'
+        const y=tap?event.touches[0]?.clientY:event.clientY
+        if(!(y>=0&&y<=(tap?Math.max(48,innerHeight*.15):12)))return
+        if(tap&&event.cancelable)event.preventDefault()
+        box.__zhiyuActivity=true
+      }
+      for(const event of wakeEvents)box.addEventListener(event,box.__zhiyuWake,{capture:true,passive:event!=='touchstart'})
+    }
+  }
+  if(v.hasAttribute('data-zhiyu-fit')&&box.hasAttribute('data-zhiyu-fit')){
+    result.expanded=true
+    if(action==='inspect'&&box.__zhiyuActivity===true){result.activity=true;box.__zhiyuActivity=false}
+  }
   if(action==='toggle'){
     if(v.paused)v.play().catch(()=>{})
     else v.pause()
@@ -161,7 +262,6 @@ export function inspect({site,video,page,action,position,touch}) {
   if(action==='best'){
     // Limit both the trigger and all choices to this player's controls.
     // Never click similar text from recommendations, ads, comments or forms.
-    const player=v.closest(bili?'.bpx-player-container,#bilibili-player':'.xgplayer,[data-e2e="feed-video"],#douyin-player')
     const controls=player?.querySelector(bili?'.bpx-player-ctrl-quality, [aria-label="清晰度"]':
       'xg-controls,.xgplayer-controls,[data-e2e="video-player-controls"],[class*="player-controls"]')
     if(!controls||!visible(controls))return Object.assign({},result,{quality:'unknown'})

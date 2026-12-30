@@ -23,10 +23,13 @@ async function mock(page){
         }
         return reply(s[site])
       }
-      if(op==='openPlatform'){s.platform=site;s.item=video;return reply()}
+      if(op==='openPlatform'){s.platform=site;s.item=video;s.expanded=false;return reply()}
+      if(op==='playerFullscreen')return reply(s.full=JSON.parse(json).full)
       if(op==='closeProfile'){s.platform=null;return reply()}
       if(op==='signOut'){s[site]='guest';return reply()}
       if(op==='platformAction'){
+        if(action==='resize')s.top=JSON.parse(json).top
+        if(['toggle','rewind','forward'].includes(action))s.control=action
         if(action==='login')s.loginActions=(s.loginActions||0)+1
         if(action==='smsTab'||action==='passwordTab'){
           s.tabActions=[...s.tabActions||[],action]
@@ -34,7 +37,8 @@ async function mock(page){
         }
         if(action==='toggle')s.paused=!s.paused
         if(!s.item&&s.loginMessage)return reply({state:s.loginMessage,alternatives:s.alternatives,tabs:s.tabs,qrLimited:s.qrLimited})
-        return reply(s.item?{state:'watch',width:1280,height:720,duration:240,position:18,paused:s.paused,quality:'locked'}:{state:'scan'})
+        if(action==='expand'||action==='restore')s.expanded=action==='expand'
+        return reply(s.item?{state:'watch',width:1280,height:720,duration:240,position:18,paused:s.paused,expanded:s.expanded,quality:'locked'}:{state:'scan'})
       }
       if(op==='text'||op==='accountText'){
         if(op==='accountText'&&s.expired){s.bili='expired';return reply(JSON.stringify({code:-101}))}
@@ -150,6 +154,57 @@ async function exercise(browser,issues,mode,w,h){
     await page.locator('.portal-copy small').filter({hasText:'1280 × 720'}).waitFor()
     assert.ok(await page.locator('.portal-bar').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     assert.equal(await page.evaluate(()=>window.checks.item),id)
+    assert.ok(await key('site-previous').isDisabled())
+    assert.ok(await key('site-next').isEnabled())
+    await click('site-fullscreen')
+    const hidden=()=>page.waitForFunction(()=>window.checks.full&&window.checks.top===0&&
+      !!document.querySelector('.portal-bar.quiet [aria-label=退出全屏]'),null,{timeout:1200})
+    const remote=key=>page.evaluate(key=>window.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})),key)
+    const reveal=async(button='ArrowUp')=>{
+      await remote(button)
+      await page.getByRole('button',{name:'退出全屏'}).waitFor()
+      await page.waitForFunction(()=>window.checks.top>0&&document.activeElement.dataset.key==='site-pause')
+    }
+    await hidden()
+    if(mode==='tv'){
+      for(const [button,control] of [['Select','toggle'],['ArrowLeft','rewind'],['ArrowRight','forward'],['MediaPlayPause','toggle'],['MediaRewind','rewind'],['MediaFastForward','forward']]){
+        await page.evaluate(()=>{window.checks.control=''})
+        await remote(button)
+        await page.waitForFunction(c=>window.checks.control===c,control)
+        await hidden()
+        await page.waitForTimeout(25)
+      }
+      await reveal('ContextMenu');await remote('ContextMenu');await hidden()
+      await reveal();await remote('ArrowDown');await hidden()
+    }
+    await reveal()
+    const sizes=mode==='mobile'&&w===360?[[320,568],[390,844],[568,320],[800,360],[w,h]]:[[w,h]]
+    for(const [width,height] of sizes){
+      await page.setViewportSize({width,height})
+      assert.ok(await page.locator('.portal-bar').evaluate(el=>{
+        const buttons=[...el.querySelectorAll('button')]
+        const rects=buttons.map(b=>b.getBoundingClientRect())
+        return buttons.length===10&&buttons[0].dataset.key==='portal-back'&&buttons[1].dataset.key==='site-fullscreen'&&
+          rects[1].left>=rects[0].right-1&&Math.abs(rects[1].top-rects[0].top)<2&&el.scrollWidth<=el.clientWidth+1&&
+          rects.every((r,i)=>r.width>20&&r.height>20&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<innerHeight*.55&&
+            rects.slice(i+1).every(b=>b.left>=r.right-1||b.top>=r.bottom-1))
+      }),mode+' toolbar '+width+'x'+height)
+    }
+    if(mode==='tv'){
+      await remote('ArrowRight');await remote('ArrowRight')
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.key),'site-next')
+      await remote('Select')
+      console.log('PASS TV hidden transport, menu, up/down, D-pad focus and Select')
+    }else await click('site-next')
+    await page.waitForFunction(id=>window.checks.item===id&&window.checks.expanded,programs.planet[1].id)
+    await hidden();await reveal()
+    await click('site-previous')
+    await page.waitForFunction(id=>window.checks.item===id&&window.checks.expanded,id)
+    await hidden();await reveal()
+    await click('portal-back')
+    await page.waitForFunction(()=>!window.checks.full&&!window.checks.expanded)
+    assert.ok(await key('site-fullscreen').isVisible())
+    console.log('PASS',mode,w,'fullscreen toolbar, episode switches and return before leaving')
     await click('portal-back');await closed()
     assert.match(await text(),/765.4万/)
     await click('info-'+id);await page.evaluate(()=>{window.checks.expired=true})

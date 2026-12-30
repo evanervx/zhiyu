@@ -38,13 +38,20 @@ internal object PlayerRequestCode {
     const val SOURCE=1
     const val CHOICES=2
     const val DOWNLOAD=3
+    const val EPISODE=4
+    const val COMMIT=5
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Suppress("DEPRECATION")
 class PlayerActivity:Activity() {
     private lateinit var view:PlayerView
+    private lateinit var backdrop:ImageView
     private lateinit var top:LinearLayout
+    private lateinit var titleView:TextView
+    private lateinit var previousButton:View
+    private lateinit var nextButton:View
+    private var steps=JSONObject()
     private lateinit var id:String
     private var player:ExoPlayer?=null
     private val io=Executors.newSingleThreadExecutor()
@@ -53,7 +60,9 @@ class PlayerActivity:Activity() {
     private var started=false
     private val handler=Handler(Looper.getMainLooper())
     private data class Stream(val source:LocalVideo,val media:JSONObject?,val quality:String,val expectedHeight:Int=0)
-    private data class Restore(val stream:Stream,val position:Long,val autoplay:Boolean)
+    private data class Restore(val stream:Stream,val position:Long,val autoplay:Boolean,val duration:Long)
+    private data class Episode(val data:JSONObject,val request:Int)
+    private var incoming:Episode?=null
     private lateinit var menu:PlaybackMenu
     private lateinit var download:PlayerDownload
     private var action=0
@@ -110,8 +119,9 @@ class PlayerActivity:Activity() {
             val controls=remote?:CastPanel(this@PlayerActivity,{
                 keepCasting=true
                 finish()
-            },::chooseSource).also{remote=it}
+            },{chooseSource()},::requestEpisode).also{remote=it}
             controls.update(snapshot)
+            updateSteps()
         }
         override fun stopped(snapshot:CastSnapshot,reason:String?){
             if(snapshot.item.id!=id||isFinishing||isDestroyed||keepCasting)return
@@ -144,8 +154,20 @@ class PlayerActivity:Activity() {
     }
     private val timeout=Runnable{if(!prepared)playbackFailure("加载时间过长，请稍后重试")}
     private val switchTimeout=Runnable{if(switching&&backup==null)rejectChange("获取片源超时，已保留原播放")}
+    private fun adjacent(key:String)=steps.optString(key,"").takeIf{it!=id&&Network.validId(it)}
+    private fun updateSteps(){
+        val idle=prepared&&!switching&&action==0
+        fun set(button:View,available:Boolean){
+            button.isEnabled=available
+            button.alpha=if(available)1f else .38f
+        }
+        set(previousButton,idle&&adjacent("previous")!=null)
+        set(nextButton,idle&&adjacent("next")!=null)
+        remote?.allowSteps(previousButton.isEnabled,nextButton.isEnabled)
+    }
     private fun updateMenu(){
         val item=current?:return
+        updateSteps()
         menu.refresh(item.media!=null,pixels,switching||action!=0,action==PlayerRequestCode.CHOICES)
         val exclusive=item.media?.optBoolean("exclusive")==true
         castButton?.apply{
@@ -156,18 +178,26 @@ class PlayerActivity:Activity() {
         menu.download.visibility=if(exclusive)View.GONE else View.VISIBLE
         download.update(prepared&&!switching&&action==0&&item.media!=null&&!exclusive,action==PlayerRequestCode.DOWNLOAD)
     }
-    private fun chooseSource(){
+    private fun chooseSource(loadQuality:Boolean=false){
         val item=current?:return
         if(switching||action!=0||!prepared)return
         view.showController()
         val media=item.media
-        fun show(choices:JSONArray){
+        val previous=adjacent("previous")!=null
+        val next=adjacent("next")!=null
+        fun show(choices:JSONArray,deferQuality:Boolean=false){
             if(started&&current===item)menu.show(media!=null,item.quality,pixels,
-                intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices,media?.optBoolean("exclusive")==true)
+                intent.getBooleanExtra("canOnline",false),Transfers.hasDownload(id),choices,media?.optBoolean("exclusive")==true,
+                previous,next,deferQuality)
         }
         val variants=media?.optJSONArray("variants")
         if(variants==null||variants.length()==0||media.optBoolean("fixedQuality")||pixels.isEmpty()){
             show(JSONArray());return
+        }
+        // A remote may only have a D-pad. Don't make switching episodes
+        // wait for the online quality check before showing the menu.
+        if(isTv()&&!loadQuality&&(previous||next)){
+            show(JSONArray(),true);return
         }
         query(PlayerRequestCode.CHOICES,Bundle().apply{
             putString("pixels",pixels)
@@ -214,6 +244,37 @@ class PlayerActivity:Activity() {
         view.showController()
         Toast.makeText(this,message,Toast.LENGTH_LONG).show()
     }
+    private fun requestEpisode(step:String){
+        if(step!="previous"&&step!="next")return
+        val target=adjacent(step)?:return
+        val onTv=casting
+        if(!started||!prepared||switching||action!=0||download.busy||picker!=null||menu.showing)return
+        query(PlayerRequestCode.EPISODE,Bundle().apply{putString("step",step)}){result->
+            if(result==null||!started||casting!=onTv)return@query
+            val token=++generation
+            switching=true;updateMenu()
+            handler.postDelayed(switchTimeout,42000)
+            fun valid()=generation==token&&!isDestroyed&&!isFinishing&&switching
+            io.execute{
+                try{
+                    val data=JSONObject(result.getString("episode")?:throw Notice("未能取得分集"))
+                    requireUser(data.getString("id")==target,"选集顺序已改变")
+                    val media=data.optJSONObject("media")
+                    val video=if(media==null)Transfers.local(this,target)else{
+                        Network.validate(target,media)
+                        LocalVideo.online(media)
+                    }
+                    val stream=Stream(video,media,data.getString("quality"))
+                    runOnUiThread{
+                        if(valid()){
+                            if(!started||onTv!=casting)rejectChange("已取消切集")
+                            else commitChange(stream,Episode(data,result.getInt("request")))
+                        }
+                    }
+                }catch(e:Exception){runOnUiThread{if(valid())rejectChange(e.messageForUser())}}
+            }
+        }
+    }
     private fun requestChange(choice:String,expectedHeight:Int){
         val old=current?:return
         if(switching||action!=0||!prepared||!started)return
@@ -253,7 +314,7 @@ class PlayerActivity:Activity() {
         }
         resolver.send(PlayerRequestCode.SOURCE,Bundle().apply{putString("id",id);putString("quality",choice);putBoolean("selected",expectedHeight>0);putParcelable("reply",reply)})
     }
-    private fun commitChange(next:Stream){
+    private fun commitChange(next:Stream,episode:Episode?=null){
         val p=player?:return
         val previous=current?:return
         handler.removeCallbacks(switchTimeout)
@@ -261,9 +322,37 @@ class PlayerActivity:Activity() {
             rejectChange("该节目仅支持本机播放");return
         }
         val state=castPosition
-        changeOnTv=casting
-        backup=Restore(previous,state?.position?:p.currentPosition.coerceAtLeast(0L),state?.playing?:p.playWhenReady)
-        replace(next,backup!!.position,backup!!.autoplay)
+        changeOnTv=casting&&episode==null
+        val old=Restore(previous,state?.position?:p.currentPosition.coerceAtLeast(0L),
+            state?.playing?:(p.playWhenReady&&p.playbackState!=Player.STATE_ENDED),state?.duration?:p.duration)
+        backup=old
+        incoming=episode
+        val position=episode?.let{(it.data.optDouble("position",0.0)*1000).toLong().coerceAtLeast(0L)}
+        replace(next,position?:old.position,episode!=null||old.autoplay)
+    }
+    // Commit identities only after Media3 accepts the new source. Until then
+    // the catalogue, download target and saved position all belong to the old one.
+    private fun acceptEpisode(episode:Episode){
+        val old=backup?:return
+        val data=episode.data
+        val target=data.getString("id")
+        intent.getParcelableExtra<ResultReceiver>("resolver")?.send(PlayerRequestCode.COMMIT,Bundle().apply{
+            putInt("request",episode.request)
+            putString("id",id);putString("target",target)
+            putLong("position",old.position);putLong("duration",old.duration)
+        })
+        id=target
+        steps=data.optJSONObject("steps")?:JSONObject()
+        intent.putExtra("id",target).putExtra("title",data.optString("title").take(180))
+            .putExtra("steps",steps.toString()).putExtra("poster",data.optString("poster"))
+            .putExtra("canOnline",data.optBoolean("canOnline")).putExtra("site",data.optString("site"))
+            .putExtra("quality",data.getString("quality")).putExtra("media",data.optJSONObject("media")?.toString())
+        titleView.text=intent.getStringExtra("title")
+        refreshPoster()
+        castPosition=null
+        download.dismiss()
+        bindDownload()
+        incoming=null
     }
     private fun replace(next:Stream,position:Long,autoplay:Boolean){
         val old=player
@@ -278,6 +367,7 @@ class PlayerActivity:Activity() {
     private fun playbackFailure(message:String){
         if(isDestroyed||isFinishing)return
         val restore=backup
+        incoming=null
         changeOnTv=false
         if(restore==null){stopWith(message);return}
         backup=null
@@ -295,20 +385,41 @@ class PlayerActivity:Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
     }
+    private fun bindDownload(){
+        download=PlayerDownload(this,id,menu.download,io,{
+            startActivityForResult(Storage.folderIntent(),PlayerDownload.PICK_USB)
+            resumeAfterPicker=player?.playWhenReady==true
+        }){query(PlayerRequestCode.DOWNLOAD,Bundle()){}}
+        download.update(false,false)
+    }
+    private fun refreshPoster(){
+        val poster=intent.getStringExtra("poster").orEmpty()
+        if(backdrop.tag==poster)return
+        backdrop.tag=poster
+        backdrop.setImageDrawable(null)
+        if(!poster.matches(Regex("covers/[a-zA-Z0-9_-]+\\.(jpg|webp|png)")))return
+        io.execute{
+            val bitmap=runCatching{assets.open(poster).use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=16})}}.getOrNull()
+            if(bitmap!=null)runOnUiThread{if(!isDestroyed&&backdrop.tag==poster)backdrop.setImageBitmap(bitmap)}
+        }
+    }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         if(isTv())requestedOrientation=ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         immersive()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         id=intent.getStringExtra("id") ?: run{finish();return}
+        steps=intent.getStringExtra("steps")?.let{JSONObject(it)}?:JSONObject()
         val media=intent.getStringExtra("media")?.let{JSONObject(it)}
         val root=FrameLayout(this).apply{setBackgroundColor(Color.rgb(7,11,18))}
-        val backdrop=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;alpha=0.13f}
+        backdrop=ImageView(this).apply{scaleType=ImageView.ScaleType.CENTER_CROP;alpha=0.13f}
         if(Build.VERSION.SDK_INT>=31)backdrop.setRenderEffect(RenderEffect.createBlurEffect(75f,75f,Shader.TileMode.CLAMP))
         root.addView(backdrop,FrameLayout.LayoutParams(-1,-1))
         view=PlayerView(this).apply{
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             setShutterBackgroundColor(Color.TRANSPARENT)
+            // Media3 only has the current signed stream. Neighbours belong to
+            // the catalogue, so expose them via our own controls below.
             setShowNextButton(false)
             setShowPreviousButton(false)
             setShowFastForwardButton(true)
@@ -329,15 +440,29 @@ class PlayerActivity:Activity() {
             isFocusable=false
         }
         if(!isTv())top.addView(back,dp(48),dp(48))
-        val title=TextView(this).apply{text=intent.getStringExtra("title");textSize=16f;setTextColor(Color.WHITE);isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END}
-        top.addView(title,LinearLayout.LayoutParams(0,-2,1f))
-        menu=PlaybackMenu(this,::requestChange)
+        titleView=TextView(this).apply{text=intent.getStringExtra("title");textSize=16f;setTextColor(Color.WHITE);isSingleLine=true;ellipsize=android.text.TextUtils.TruncateAt.END}
+        top.addView(titleView,LinearLayout.LayoutParams(0,-2,1f))
+        if(isTv())top.addView(TextView(this).apply{
+            text="↑ 选集 / 画质";textSize=14f;setTextColor(0xffffcd80.toInt())
+        })
+        fun stepButton(key:String,label:String,icon:Int)=ImageButton(this).apply{
+            setImageResource(icon);setColorFilter(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT);contentDescription=label
+            isEnabled=false;alpha=.38f
+            setOnClickListener{requestEpisode(key)}
+            this@PlayerActivity.top.addView(this,dp(44),dp(48))
+        }
+        previousButton=stepButton("previous","上一集",android.R.drawable.ic_media_previous)
+        nextButton=stepButton("next","下一集",android.R.drawable.ic_media_next)
+        menu=PlaybackMenu(this){key,height->
+            when(key){
+                "next","previous"->requestEpisode(key)
+                "quality"->chooseSource(true)
+                else->requestChange(key,height)
+            }
+        }
         menu.button.setOnClickListener{chooseSource()}
-        download=PlayerDownload(this,id,menu.download,io,{
-            startActivityForResult(Storage.folderIntent(),PlayerDownload.PICK_USB)
-            resumeAfterPicker=player?.playWhenReady==true
-        }){query(PlayerRequestCode.DOWNLOAD,Bundle()){}}
-        download.update(false,false)
+        bindDownload()
         // Keep these visible even when Media3 moves its own controls into the
         // overflow menu on a phone in portrait orientation.
         val actions=LinearLayout(this).apply{
@@ -387,13 +512,9 @@ class PlayerActivity:Activity() {
         })
         val start=savedInstanceState?.getLong("pos")?:intent.getLongExtra("position",0L)
         handler.postDelayed(timeout,39000)
+        refreshPoster()
         io.execute{
             try{
-                val poster=intent.getStringExtra("poster").orEmpty()
-                if(poster.matches(Regex("covers/[a-zA-Z0-9_-]+\\.(jpg|webp|png)"))){
-                    val bitmap=runCatching{assets.open(poster).use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=16})}}.getOrNull()
-                    if(bitmap!=null)runOnUiThread{backdrop.setImageBitmap(bitmap)}
-                }
                 val item=if(media==null)Transfers.local(this,id)else {
                     Network.validate(id,media)
                     LocalVideo.online(media)
@@ -460,11 +581,12 @@ class PlayerActivity:Activity() {
                 })
             }
             private fun ready(){
-                if(prepared||engine.playbackState!=Player.STATE_READY)return
+                if(prepared||engine.playbackState!=Player.STATE_READY||isFinishing||isDestroyed)return
                 // Some decoders report READY before the first size callback.
                 // Keep the previous stream available until the selected size is confirmed.
                 if(backup!=null&&(current?.expectedHeight?:0)>0&&pixels.isEmpty())return
                 prepared=true;handler.removeCallbacks(timeout)
+                incoming?.let(::acceptEpisode)
                 backup=null;switching=false
                 updateMenu()
                 if(!isTv())followCast()
@@ -484,7 +606,10 @@ class PlayerActivity:Activity() {
             override fun onPlaybackStateChanged(state:Int){
                 if(player!==engine)return
                 if(state==Player.STATE_READY)ready()
-                if(state==Player.STATE_ENDED&&!casting)finish()
+                if(state==Player.STATE_ENDED&&!casting&&!switching&&action==0&&started){
+                    if(steps.optBoolean("autoNext")&&adjacent("next")!=null&&prepared)requestEpisode("next")
+                    else finish()
+                }
             }
         })
         if(source.audio!=null)engine.setMediaSource(source.paired(data),position)
@@ -498,6 +623,13 @@ class PlayerActivity:Activity() {
         if(casting)return super.dispatchKeyEvent(e)
         val p=player ?: return super.dispatchKeyEvent(e)
         when(e.keyCode){
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_CHANNEL_DOWN,KeyEvent.KEYCODE_MEDIA_NEXT,KeyEvent.KEYCODE_CHANNEL_UP->{
+                if(e.action==KeyEvent.ACTION_DOWN&&e.repeatCount==0){
+                    view.showController()
+                    requestEpisode(if(e.keyCode==KeyEvent.KEYCODE_MEDIA_PREVIOUS||e.keyCode==KeyEvent.KEYCODE_CHANNEL_DOWN)"previous" else "next")
+                }
+                return true
+            }
             KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_REWIND,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD->{
                 if(e.action==KeyEvent.ACTION_DOWN){
                     if(e.keyCode==KeyEvent.KEYCODE_DPAD_LEFT||e.keyCode==KeyEvent.KEYCODE_MEDIA_REWIND)p.seekBack()else p.seekForward()
@@ -528,13 +660,13 @@ class PlayerActivity:Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==PlayerDownload.PICK_USB&&resultCode==RESULT_OK)download.folderSelected(data)
     }
-    override fun onSaveInstanceState(out:Bundle){out.putLong("pos",castPosition?.position?:player?.currentPosition?:0L);super.onSaveInstanceState(out)}
+    override fun onSaveInstanceState(out:Bundle){out.putLong("pos",castPosition?.position?:backup?.position?:player?.currentPosition?:0L);super.onSaveInstanceState(out)}
     private fun stopWith(text:String){failed=text;finish()}
     override fun finish(){
         if(::id.isInitialized){
             val p=player
-            setResult(RESULT_OK, Intent().putExtra("id",id).putExtra("pos",castPosition?.position?:p?.currentPosition?:0L)
-                .putExtra("duration",castPosition?.duration?:p?.duration?:0L).putExtra("error",failed))
+            setResult(RESULT_OK, Intent().putExtra("id",id).putExtra("pos",castPosition?.position?:backup?.position?:p?.currentPosition?:0L)
+                .putExtra("duration",castPosition?.duration?:backup?.duration?:p?.duration?:0L).putExtra("error",failed))
         }
         super.finish()
     }
